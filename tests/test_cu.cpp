@@ -1874,7 +1874,9 @@ TEST_CASE("Stream: launchHostFunc", "[stream]") {
   }
 
   SECTION("Multiple host functions") {
-    int a = 0, b = 0, c = 0;
+    int a = 0;
+    int b = 0;
+    int c = 0;
     stream.launchHostFunc(
         +[](void* data) { *static_cast<int*>(data) = 1; }, &a);
     stream.launchHostFunc(
