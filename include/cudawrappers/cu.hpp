@@ -922,8 +922,12 @@ class Stream : public Wrapper<CUstream> {
   CUstreamCaptureStatus isCapturing() const;
   unsigned int getFlags() const;
   int getPriority() const;
+  void waitValue32(CUdeviceptr address, unsigned int value, unsigned int flags);
   void waitValue64(CUdeviceptr addr, cuuint64_t value, unsigned flags) const;
+  void writeValue32(CUdeviceptr address, unsigned int value,
+                    unsigned int flags);
   void writeValue64(CUdeviceptr addr, cuuint64_t value, unsigned flags);
+  void batchMemOp(unsigned int count, void* paramArray, unsigned int flags);
   void attachMemAsync(CUdeviceptr address, size_t length = 0,
                       unsigned int flags = 0);
   void beginCaptureToGraph(
