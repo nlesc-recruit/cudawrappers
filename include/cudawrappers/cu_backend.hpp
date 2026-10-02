@@ -466,7 +466,7 @@ inline Backend loadCudaBackend() {
   LOAD(deviceGetUuid, "cuDeviceGetUuid");
   LOAD(deviceGetPCIBusId, "cuDeviceGetPCIBusId");
   LOAD(deviceGetByPCIBusId, "cuDeviceGetByPCIBusId");
-  LOAD(deviceTotalMem, "cuDeviceTotalMem");
+  LOAD(deviceTotalMem, "cuDeviceTotalMem_v2");
   LOAD(deviceGetDefaultMemPool, "cuDeviceGetDefaultMemPool");
   LOAD(deviceGetMemPool, "cuDeviceGetMemPool");
   LOAD(deviceSetMemPool, "cuDeviceSetMemPool");
