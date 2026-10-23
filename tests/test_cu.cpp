@@ -536,8 +536,7 @@ TEST_CASE("Test cu::GreenContext", "[greencontext]") {
   unsigned int nbGroups = 1;
   auto minCount = static_cast<unsigned int>(input.sm.smCount * 0.4f);
   std::array<CUdevResource, 2> resources{};
-  CUdevResource *resource = &input;
-#if CUDA_VERSION >= 13010
+#if CUDA_VERSION >= 12040
   CHECK_NOTHROW(cu::devSmResourceSplitByCount(&resources[0], &nbGroups, &input,
                                               &resources[1], 0, minCount));
   resource = &resources[0];
