@@ -3,6 +3,7 @@
 
 #include <dlfcn.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -440,9 +441,10 @@ inline Backend& getBackend(int idx) { return getBackends().at(idx); }
 // choice is only correct in single-backend builds and silently resolves
 // against the wrong library in dual-backend (CUDA;HIP) builds.
 inline Backend& getFlavorBackend(bool cuda) {
-  for (Backend& b : getBackends()) {
-    if (b.is_cuda == cuda) return b;
-  }
+  auto it =
+      std::find_if(getBackends().begin(), getBackends().end(),
+                   [cuda](const Backend& b) { return b.is_cuda == cuda; });
+  if (it != getBackends().end()) return *it;
   static Backend empty{};
   return empty;
 }
@@ -1124,7 +1126,6 @@ inline Backend loadHipBackend() {
 
   {
     using PrimaryCtxRetainFn = int (*)(void**, int);
-    using PrimaryCtxReleaseFn = int (*)(int);
     using DeviceSynchronizeFn = int (*)();
     using DeviceGetCacheConfigFn = int (*)(int*);
     using DeviceSetCacheConfigFn = int (*)(int);
@@ -1133,9 +1134,6 @@ inline Backend loadHipBackend() {
     static PrimaryCtxRetainFn hipPrimaryCtxRetain =
         reinterpret_cast<PrimaryCtxRetainFn>(
             dlsym(b.lib, "hipDevicePrimaryCtxRetain"));
-    static PrimaryCtxReleaseFn hipPrimaryCtxRelease =
-        reinterpret_cast<PrimaryCtxReleaseFn>(
-            dlsym(b.lib, "hipDevicePrimaryCtxRelease"));
     static DeviceSynchronizeFn hipDeviceSynchronize =
         reinterpret_cast<DeviceSynchronizeFn>(
             dlsym(b.lib, "hipDeviceSynchronize"));

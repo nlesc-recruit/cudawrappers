@@ -496,8 +496,7 @@ inline int& activeBackendIdx() {
 template <typename T>
 class Wrapper {
  public:
-  operator T() const { return _obj; }
-  operator T() { return _obj; }
+  operator T() const { return T(_obj); }
   bool operator==(const Wrapper<T>& other) { return _obj == other._obj; }
   bool operator!=(const Wrapper<T>& other) { return _obj != other._obj; }
   Wrapper& operator=(const Wrapper<T>& other) {
@@ -529,7 +528,7 @@ class Wrapper {
         _backendIdx(other._backendIdx) {
     other._obj = 0;
   }
-  explicit Wrapper(T& obj) : _obj(obj) {}
+  explicit Wrapper(const T& obj) : _obj(obj) {}
 
   T _obj{};
   std::shared_ptr<T> manager;
@@ -542,7 +541,6 @@ class Device : public Wrapper<CUdevice> {
   explicit Device(unsigned int ordinal);
   explicit Device(CUdevice device);
 
-  int getBackendIdx() const { return _backendIdx; }
   bool isCuda() const;
   static bool backendIsCuda(int backendIdx);
 
@@ -629,8 +627,8 @@ class Stream;
 
 class MemPool : public Wrapper<void*> {
  public:
-  MemPool(Device& device);
-  MemPool(CUmemoryPool pool);
+  explicit MemPool(const Device& device);
+  explicit MemPool(CUmemoryPool pool);
   ~MemPool();
   void setAttribute(int attr, const void* value);
   void getAttribute(int attr, void* value) const;
@@ -763,7 +761,7 @@ class DeviceMemory : public Wrapper<CUdeviceptr> {
 class GraphNode : public Wrapper<CUgraphNode> {
  public:
   GraphNode() = default;
-  GraphNode(CUgraphNode& node);
+  explicit GraphNode(CUgraphNode& node);
   CUgraphNode* getNode();
 };
 
@@ -815,7 +813,7 @@ class Context : public Wrapper<CUcontext> {
  public:
   Context(int flags, Device& device);
   // Wraps an externally created context; does not manage it.
-  Context(CUcontext context);
+  explicit Context(CUcontext context);
   unsigned getApiVersion() const;
   static CUfunc_cache getCacheConfig();
   static void setCacheConfig(CUfunc_cache config);
@@ -891,13 +889,13 @@ class GreenContext : public Wrapper<CUgreenCtx> {
 class Graph : public Wrapper<CUgraph> {
  public:
   Graph(Context& context, CUgraph& graph);
-  Graph(Context& context, unsigned int flags = CU_GRAPH_DEFAULT);
+  explicit Graph(Context& context, unsigned int flags = CU_GRAPH_DEFAULT);
   void addKernelNode(GraphNode& node,
                      const std::vector<CUgraphNode>& dependencies,
-                     GraphKernelNodeParams& params);
+                     const GraphKernelNodeParams& params);
   void addHostNode(GraphNode& node,
                    const std::vector<CUgraphNode>& dependencies,
-                   GraphHostNodeParams& params);
+                   const GraphHostNodeParams& params);
   void addDevMemFreeNode(GraphNode& node,
                          const std::vector<CUgraphNode>& dependencies,
                          const CUdeviceptr& devPtr);
@@ -906,12 +904,13 @@ class Graph : public Wrapper<CUgraph> {
                        GraphDevMemAllocNodeParams& params);
   void addMemCpyNode(GraphNode& node,
                      const std::vector<CUgraphNode>& dependencies,
-                     GraphMemCopyToDeviceNodeParams& params);
+                     const GraphMemCopyToDeviceNodeParams& params);
   void addMemCpyNode(GraphNode& node,
                      const std::vector<CUgraphNode>& dependencies,
-                     GraphMemCopyToHostNodeParams& params);
-  void debugDotPrint(std::string path, CUgraphDebugDot_flags flags =
-                                           CU_GRAPH_DEBUG_DOT_FLAGS_VERBOSE);
+                     const GraphMemCopyToHostNodeParams& params);
+  void debugDotPrint(
+      const std::string& path,
+      CUgraphDebugDot_flags flags = CU_GRAPH_DEBUG_DOT_FLAGS_VERBOSE);
   CUgraphExec instantiateWithFlags(unsigned int flags = CU_GRAPH_DEFAULT);
 
  private:
@@ -1307,11 +1306,11 @@ inline Context::Context(int flags, Device& device) {
   checkCudaCall(getBackend(_backendIdx).ctxCreate(ptr(), flags, device));
   int bIdx = _backendIdx;
   activeBackendIdx() = bIdx;
-  manager =
-      std::shared_ptr<CUcontext>(new CUcontext(_obj), [bIdx](CUcontext* ptr) {
-        if (*ptr) getBackend(bIdx).ctxDestroy(*ptr);
-        delete ptr;
-      });
+  CUcontext* slot = new CUcontext{_obj};
+  manager = std::shared_ptr<CUcontext>(slot, [bIdx](CUcontext* ptr) {
+    if (*ptr) getBackend(bIdx).ctxDestroy(*ptr);
+    delete ptr;
+  });
 }
 
 inline Context::Context(CUcontext context) : Wrapper<CUcontext>(context) {}
@@ -1421,7 +1420,8 @@ inline void Context::synchronize() {
 inline HostMemory::HostMemory(size_t size, unsigned int flags) : _size(size) {
   checkCudaCall(getBackend(_backendIdx).memHostAlloc(&_obj, size, flags));
   int bIdx = _backendIdx;
-  manager = std::shared_ptr<void*>(new void*(_obj), [bIdx](void** ptr) {
+  void** slot = new void* {_obj};
+  manager = std::shared_ptr<void*>(slot, [bIdx](void** ptr) {
     getBackend(bIdx).memHostFree(*ptr);
     delete ptr;
   });
@@ -1432,7 +1432,8 @@ inline HostMemory::HostMemory(void* ptr, size_t size, unsigned int flags)
   _obj = ptr;
   checkCudaCall(getBackend(_backendIdx).memHostRegister(ptr, size, flags));
   int bIdx = _backendIdx;
-  manager = std::shared_ptr<void*>(new void*(_obj), [bIdx](void** ptr) {
+  void** slot = new void* {_obj};
+  manager = std::shared_ptr<void*>(slot, [bIdx](void** ptr) {
     getBackend(bIdx).memHostUnregister(*ptr);
     delete ptr;
   });
@@ -1447,7 +1448,7 @@ inline UnmanagedMemory::UnmanagedMemory(const void* ptr, size_t size)
 
 // --- MemPool ---
 
-inline MemPool::MemPool(Device& device) {
+inline MemPool::MemPool(const Device& device) {
   _backendIdx = device.getBackendIdx();
 #if defined(__HIP__)
   int props[8]{};
@@ -1462,7 +1463,8 @@ inline MemPool::MemPool(Device& device) {
 #endif
   checkCudaCall(getBackend(_backendIdx)
                     .memPoolCreate(reinterpret_cast<void**>(&_obj), &props));
-  manager = std::shared_ptr<void*>(new void*(_obj), [this](void** ptr) {
+  void** slot = new void* {_obj};
+  manager = std::shared_ptr<void*>(slot, [this](void** ptr) {
     getBackend(_backendIdx).memPoolDestroy(*ptr);
     delete ptr;
   });
@@ -1482,7 +1484,8 @@ inline void MemPool::getAttribute(int attr, void* value) const {
   checkCudaCall(getBackend(_backendIdx).memPoolGetAttribute(_obj, attr, value));
 }
 
-inline CUdeviceptr MemPool::allocFromPoolAsync(size_t size, Stream& stream) {
+inline CUdeviceptr MemPool::allocFromPoolAsync(size_t size,
+                                               const Stream& stream) {
   CUdeviceptr ptr{};
   checkCudaCall(
       getBackend(_backendIdx)
@@ -1615,7 +1618,8 @@ inline void Function::setCacheConfig(CUfunc_cache config) {
 inline Event::Event(unsigned int flags) {
   checkCudaCall(getBackend(_backendIdx).eventCreate(ptr(), flags));
   int bIdx = _backendIdx;
-  manager = std::shared_ptr<CUevent>(new CUevent(_obj), [bIdx](CUevent* ptr) {
+  CUevent* slot = new CUevent{_obj};
+  manager = std::shared_ptr<CUevent>(slot, [bIdx](CUevent* ptr) {
     if (*ptr) getBackend(bIdx).eventDestroy(*ptr);
     delete ptr;
   });
@@ -1748,11 +1752,11 @@ inline size_t DeviceMemory::size() const { return _size; }
 inline Stream::Stream(unsigned int flags) {
   checkCudaCall(getBackend(_backendIdx).streamCreate(ptr(), flags));
   int bIdx = _backendIdx;
-  manager =
-      std::shared_ptr<CUstream>(new CUstream(_obj), [bIdx](CUstream* ptr) {
-        if (*ptr) getBackend(bIdx).streamDestroy(*ptr);
-        delete ptr;
-      });
+  CUstream* slot = new CUstream{_obj};
+  manager = std::shared_ptr<CUstream>(slot, [bIdx](CUstream* ptr) {
+    if (*ptr) getBackend(bIdx).streamDestroy(*ptr);
+    delete ptr;
+  });
 }
 
 inline Stream::Stream(CUstream stream) { _obj = stream; }
@@ -1761,11 +1765,11 @@ inline Stream::Stream(CUstream stream, bool takeOwnership) {
   _obj = stream;
   if (takeOwnership) {
     int bIdx = _backendIdx;
-    manager =
-        std::shared_ptr<CUstream>(new CUstream(_obj), [bIdx](CUstream* ptr) {
-          if (*ptr) getBackend(bIdx).streamDestroy(*ptr);
-          delete ptr;
-        });
+    CUstream* slot = new CUstream{_obj};
+    manager = std::shared_ptr<CUstream>(slot, [bIdx](CUstream* ptr) {
+      if (*ptr) getBackend(bIdx).streamDestroy(*ptr);
+      delete ptr;
+    });
   }
 }
 
@@ -1976,7 +1980,8 @@ inline Graph::Graph(Context& context, unsigned int flags) : _context(&context) {
   _backendIdx = context.getBackendIdx();
   checkCudaCall(getBackend(_backendIdx).graphCreate(ptr(), flags));
   int bIdx = _backendIdx;
-  manager = std::shared_ptr<CUgraph>(new CUgraph(_obj), [bIdx](CUgraph* ptr) {
+  CUgraph* slot = new CUgraph{_obj};
+  manager = std::shared_ptr<CUgraph>(slot, [bIdx](CUgraph* ptr) {
     if (*ptr) getBackend(bIdx).graphDestroy(*ptr);
     delete ptr;
   });
@@ -1984,7 +1989,7 @@ inline Graph::Graph(Context& context, unsigned int flags) : _context(&context) {
 
 inline void Graph::addKernelNode(GraphNode& node,
                                  const std::vector<CUgraphNode>& dependencies,
-                                 GraphKernelNodeParams& params) {
+                                 const GraphKernelNodeParams& params) {
   checkCudaCall(getBackend(_backendIdx)
                     .graphAddKernelNode(
                         reinterpret_cast<void**>(node.getNode()),
@@ -1997,7 +2002,7 @@ inline void Graph::addKernelNode(GraphNode& node,
 
 inline void Graph::addHostNode(GraphNode& node,
                                const std::vector<CUgraphNode>& dependencies,
-                               GraphHostNodeParams& params) {
+                               const GraphHostNodeParams& params) {
   checkCudaCall(
       getBackend(_backendIdx)
           .graphAddHostNode(reinterpret_cast<void**>(node.getNode()),
@@ -2034,7 +2039,7 @@ inline void Graph::addMemAllocNode(GraphNode& node,
 
 inline void Graph::addMemCpyNode(GraphNode& node,
                                  const std::vector<CUgraphNode>& dependencies,
-                                 GraphMemCopyToDeviceNodeParams& params) {
+                                 const GraphMemCopyToDeviceNodeParams& params) {
   checkCudaCall(
       getBackend(_backendIdx)
           .graphAddMemcpyNode(
@@ -2048,7 +2053,7 @@ inline void Graph::addMemCpyNode(GraphNode& node,
 
 inline void Graph::addMemCpyNode(GraphNode& node,
                                  const std::vector<CUgraphNode>& dependencies,
-                                 GraphMemCopyToHostNodeParams& params) {
+                                 const GraphMemCopyToHostNodeParams& params) {
   checkCudaCall(
       getBackend(_backendIdx)
           .graphAddMemcpyNode(
@@ -2060,7 +2065,7 @@ inline void Graph::addMemCpyNode(GraphNode& node,
               cu_backend_cast::toVoidP(static_cast<CUcontext>(*_context))));
 }
 
-inline void Graph::debugDotPrint(std::string path,
+inline void Graph::debugDotPrint(const std::string& path,
                                  CUgraphDebugDot_flags flags) {
   checkCudaCall(
       getBackend(_backendIdx).graphDebugDotPrint(_obj, path.c_str(), flags));
