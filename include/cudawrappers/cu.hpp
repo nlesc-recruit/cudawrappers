@@ -578,6 +578,11 @@ class Device : public Wrapper<CUdevice> {
 #if CUDA_VERSION >= 12040
   void getDevResource(CUdevResource& resource, CUdevResourceType type) const;
 #endif
+#if CUDA_VERSION >= 12000
+  void registerAsyncNotification(CUasyncCallback callbackFunc, void* userData,
+                                 CUasyncCallbackHandle* callback) const;
+  void unregisterAsyncNotification(CUasyncCallbackHandle callback) const;
+#endif
 #endif
 
   Context primaryContext() const;
@@ -2484,6 +2489,23 @@ inline void Device::getP2PAtomicCapabilities(
   checkCudaCall(getBackend(_backendIdx)
                     .deviceGetP2PAtomicCapabilities(capabilities, operations,
                                                     count, _obj, peer));
+}
+#endif
+
+#if !defined(__HIP__) && CUDA_VERSION >= 12000
+inline void Device::registerAsyncNotification(
+    CUasyncCallback callbackFunc, void* userData,
+    CUasyncCallbackHandle* callback) const {
+  checkCudaCall(
+      getBackend(_backendIdx)
+          .deviceRegisterAsyncNotification(
+              _obj, reinterpret_cast<void*>(callbackFunc), userData, callback));
+}
+
+inline void Device::unregisterAsyncNotification(
+    CUasyncCallbackHandle callback) const {
+  checkCudaCall(getBackend(_backendIdx)
+                    .deviceUnregisterAsyncNotification(_obj, callback));
 }
 #endif
 

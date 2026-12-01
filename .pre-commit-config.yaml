@@ -1,11 +1,11 @@
 repos:
   - repo: https://github.com/pre-commit/mirrors-clang-format
-    rev: v22.1.8
+    rev: v23.1.5
     hooks:
       - id: clang-format
         exclude: macros.hpp|\.json$
   - repo: https://github.com/pocc/pre-commit-hooks
-    rev: v1.3.5
+    rev: v1.5.0
     hooks:
       - id: cppcheck
         args:
@@ -22,8 +22,8 @@ repos:
       - id: cmake-format
       - id: cmake-lint
         args: ['--line-width=90']
-  - repo: https://github.com/psf/black
-    rev: 26.5.1
+  - repo: https://github.com/psf/black-pre-commit-mirror
+    rev: 26.10.1
     hooks:
       - id: black
         language_version: python3
