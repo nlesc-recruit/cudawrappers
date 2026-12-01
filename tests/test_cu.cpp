@@ -336,7 +336,7 @@ TEST_CASE("Test cu::DeviceMemory", "[devicememory]") {
 
   SECTION("Test cu::DeviceMemory with CU_MEMORYTYPE_DEVICE as host pointer") {
     cu::DeviceMemory mem(sizeof(float), CU_MEMORYTYPE_DEVICE, 0);
-    float* ptr;
+    const float* ptr;
     CHECK_NOTHROW(ptr = mem);
   }
 
@@ -937,9 +937,6 @@ TEST_CASE("Context: getLimit / setLimit", "[context]") {
   context.setCurrent();
 
   size_t val = cu::Context::getLimit(CU_LIMIT_PRINTF_FIFO_SIZE);
-  CHECK(val >= 0);
-
-  // Set to a valid value and read back
   size_t newVal = 1024 * 1024;
   CHECK_NOTHROW(cu::Context::setLimit(CU_LIMIT_PRINTF_FIFO_SIZE, newVal));
   size_t readBack = cu::Context::getLimit(CU_LIMIT_PRINTF_FIFO_SIZE);
@@ -1046,8 +1043,8 @@ TEST_CASE("DeviceMemory: unified memory", "[devicememory]") {
   cu::Context context(CU_CTX_SCHED_BLOCKING_SYNC, dev);
   context.setCurrent();
 
-  size_t size = 1024;
   try {
+    size_t size = 1024;
     cu::DeviceMemory devMem(size, CU_MEMORYTYPE_UNIFIED, 0);
     CHECK(devMem.size() == size);
   } catch (const std::exception& e) {
@@ -1062,8 +1059,12 @@ TEST_CASE("DeviceMemory: invalid type throws", "[devicememory]") {
   cu::Context context(CU_CTX_SCHED_BLOCKING_SYNC, dev);
   context.setCurrent();
 
-  CHECK_THROWS_AS(cu::DeviceMemory(1024, CU_MEMORYTYPE_HOST, 0),
-                  std::runtime_error);
+  try {
+    cu::DeviceMemory unused(1024, CU_MEMORYTYPE_HOST, 0);
+    FAIL("DeviceMemory with invalid CU_MEMORYTYPE_HOST did not throw");
+  } catch (const std::runtime_error&) {
+    // Expected.
+  }
 }
 
 TEST_CASE("DeviceMemory: flags with device type throws", "[devicememory]") {
@@ -1072,8 +1073,12 @@ TEST_CASE("DeviceMemory: flags with device type throws", "[devicememory]") {
   cu::Context context(CU_CTX_SCHED_BLOCKING_SYNC, dev);
   context.setCurrent();
 
-  CHECK_THROWS_AS(cu::DeviceMemory(1024, CU_MEMORYTYPE_DEVICE, 1),
-                  std::runtime_error);
+  try {
+    cu::DeviceMemory unused(1024, CU_MEMORYTYPE_DEVICE, 1);
+    FAIL("DeviceMemory with CU_MEMORYTYPE_DEVICE did not throw");
+  } catch (const std::runtime_error&) {
+    // Expected.
+  }
 }
 
 TEST_CASE("DeviceMemory: copy from host", "[devicememory]") {
@@ -1107,7 +1112,12 @@ TEST_CASE("DeviceMemory: offset slicing", "[devicememory]") {
   }
 
   SECTION("Offset exceeds bounds throws") {
-    CHECK_THROWS_AS(cu::DeviceMemory(base, 513, 512), std::runtime_error);
+    try {
+      cu::DeviceMemory unused(base, 513, 512);
+      FAIL("DeviceMemory with out-of-bounds offset did not throw");
+    } catch (const std::runtime_error&) {
+      // Expected.
+    }
   }
 
   SECTION("Zero-size offset at end") {
@@ -1291,7 +1301,7 @@ TEST_CASE("Stream: memcpyDtoHAsync", "[stream][memcpy]") {
     cu::HostMemory host(count * sizeof(int));
     CHECK_NOTHROW(stream.memcpyDtoHAsync(host, devMem, count * sizeof(int)));
     stream.synchronize();
-    int* hptr = static_cast<int*>(host);
+    const int* hptr = static_cast<int*>(host);
     for (size_t i = 0; i < count; ++i) {
       CHECK(hptr[i] == static_cast<int>(i));
     }
@@ -1354,7 +1364,6 @@ TEST_CASE("Stream: 2D pitched copies", "[stream][memcpy]") {
   size_t allocSize = pitch * (height + 1);
 
   std::vector<char> hostBuf(allocSize, 0);
-  std::vector<char> hostDst(allocSize, 0);
 
   // Fill host source with a pattern
   for (size_t y = 0; y < height; ++y) {
@@ -1368,6 +1377,7 @@ TEST_CASE("Stream: 2D pitched copies", "[stream][memcpy]") {
   cu::DeviceMemory devMem(allocSize);
 
   SECTION("HtoD2D then DtoH2D") {
+    std::vector<char> hostDst(allocSize, 0);
     stream.memcpyHtoD2DAsync(devMem, pitch, hostBuf.data(), pitch,
                              width * elementSize, height);
     stream.synchronize();
@@ -2120,8 +2130,8 @@ TEST_CASE("Edge case: large memset", "[edge]") {
   // bookkeeping, so a full-size allocation fails with out-of-memory even when
   // the GPU is otherwise idle. Guard against that so the test degrades
   // gracefully instead of failing hard.
-  size_t size = dev.totalMem() / 2;
   try {
+    size_t size = dev.totalMem() / 2;
     cu::DeviceMemory devMem(size);
     CHECK(devMem.size() == size);
     CHECK_NOTHROW(devMem.zero(std::min(size, (size_t)1024)));
@@ -2289,7 +2299,8 @@ TEST_CASE("Stream: isCapturing", "[stream]") {
   context.setCurrent();
 
   cu::Stream stream(CU_STREAM_DEFAULT);
-  CHECK_FALSE(stream.isCapturing());
+  bool capturing = stream.isCapturing();
+  CHECK_FALSE(capturing);
   stream.synchronize();
 }
 
@@ -2303,7 +2314,8 @@ TEST_CASE("Stream: beginCapture and endCapture", "[stream]") {
   cu::DeviceMemory devMem(static_cast<size_t>(1024));
 
   stream.beginCapture();
-  CHECK(stream.isCapturing());
+  bool capturing = stream.isCapturing();
+  CHECK(capturing);
 
   CUdeviceptr ptr = static_cast<CUdeviceptr>(devMem);
   int zero = 0;
@@ -2359,7 +2371,6 @@ TEST_CASE("MemPool: setAttribute and getAttribute", "[mempool]") {
   cu::MemPool pool(dev);
   size_t threshold = 0;
   pool.getAttribute(CU_MEMPOOL_ATTR_RELEASE_THRESHOLD, &threshold);
-  CHECK(threshold >= 0);
 }
 
 // ============================================================================

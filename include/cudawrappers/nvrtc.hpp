@@ -347,9 +347,10 @@ class Program {
 
  private:
   static bool hasOffloadArch(const std::vector<std::string> &options) {
-    for (const std::string &option : options)
-      if (option.rfind("--offload-arch", 0) == 0) return true;
-    return false;
+    return std::any_of(options.begin(), options.end(),
+                       [](const std::string &option) {
+                         return option.rfind("--offload-arch", 0) == 0;
+                       });
   }
 
   static bool defaultIsHip() {
@@ -491,9 +492,10 @@ inline std::vector<std::string> includeOptions(const cu::Device &device) {
     return options;
   }
 
+  const std::vector<std::string> paths = hipIncludePaths();
   std::vector<std::string> dirs;
-  for (const std::string &dir : hipIncludePaths())
-    if (!dir.empty()) dirs.push_back(dir);
+  std::copy_if(paths.begin(), paths.end(), std::back_inserter(dirs),
+               [](const std::string &dir) { return !dir.empty(); });
 
 #if defined(CUDAWRAPPERS_CLANG_RESOURCE_DIR)
   // The clang builtin-header directory found by CMake at configure time; use
@@ -524,7 +526,8 @@ inline std::vector<std::string> includeOptions(const cu::Device &device) {
     }
   }
 
-  for (const std::string &dir : dirs) options.push_back("-I" + dir);
+  std::transform(dirs.begin(), dirs.end(), std::back_inserter(options),
+                 [](const std::string &dir) { return "-I" + dir; });
 
   if (!rocmRoot.empty())
     if (auto resourceDir = findClangResourceDir(rocmRoot))
