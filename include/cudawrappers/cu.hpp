@@ -632,7 +632,7 @@ class MemPool : public Wrapper<void*> {
   ~MemPool();
   void setAttribute(int attr, const void* value);
   void getAttribute(int attr, void* value) const;
-  CUdeviceptr allocFromPoolAsync(size_t size, Stream& stream);
+  CUdeviceptr allocFromPoolAsync(size_t size, const Stream& stream);
   void trimTo(size_t minBytesToKeep) const;
   void setAccess(const CUmemAccessDesc* map, size_t count);
   unsigned int getAccess(const CUmemLocation& location) const;
