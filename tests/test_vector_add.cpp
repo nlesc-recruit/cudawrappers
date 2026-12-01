@@ -79,7 +79,8 @@ TEST_CASE("Vector add") {
     stream.memcpyDtoHAsync(h_c, d_c, bytesize);
     stream.synchronize();
 
-    CHECK(arrays_equal(h_c, reference_c.data(), N));
+    bool equals = arrays_equal(h_c, reference_c.data(), N);
+    CHECK(equals);
   }
 
   SECTION("Run kernel with managed memory") {
@@ -99,7 +100,8 @@ TEST_CASE("Vector add") {
     stream.launchKernel(function, 1, 1, 1, N, 1, 1, 0, parameters);
     stream.synchronize();
 
-    CHECK(arrays_equal(h_c, reference_c.data(), N));
+    bool equals = arrays_equal(h_c, reference_c.data(), N);
+    CHECK(equals);
   }
 
   SECTION("Run kernel with managed memory and prefetch") {
@@ -126,7 +128,8 @@ TEST_CASE("Vector add") {
       stream.memPrefetchAsync(d_c, bytesize);
       stream.synchronize();
 
-      CHECK(arrays_equal(h_c, reference_c.data(), N));
+      bool equals = arrays_equal(h_c, reference_c.data(), N);
+      CHECK(equals);
     }
   }
 
@@ -162,6 +165,7 @@ TEST_CASE("Vector add") {
       // CHECK(memory_free == context.getFreeMemory());
     }
 
-    CHECK(arrays_equal(h_c, reference_c.data(), N));
+    bool equals = arrays_equal(h_c, reference_c.data(), N);
+    CHECK(equals);
   }
 }

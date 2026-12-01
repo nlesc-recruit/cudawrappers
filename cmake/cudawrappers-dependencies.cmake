@@ -1,4 +1,4 @@
-if(${CUDAWRAPPERS_BACKEND_HIP})
+if(CUDAWRAPPERS_BACKEND_HIP)
   # cmake-format: off
   # This following code attempts to locate the HIP runtime library's root
   # directory.
@@ -70,16 +70,38 @@ if(${CUDAWRAPPERS_BACKEND_HIP})
   else()
     set(CUDAWRAPPERS_LINK_HIPRTC False)
   endif()
+  # hipRTC needs the clang builtin-header directory via -resource-dir= because
+  # it cannot locate it at run time.  The ROCm installation is known here
+  # through HIP_ROOT_DIR, so CMake finds it at configure time instead of having
+  # to guess the ROCm location in the compiled code.
+  set(CUDAWRAPPERS_CLANG_RESOURCE_DIR "")
+  set(_clang_resource_version "0")
+  foreach(clang_root "${HIP_ROOT_DIR}/lib/llvm/lib/clang"
+                     "${HIP_ROOT_DIR}/lib/clang"
+  )
+    file(
+      GLOB _clang_version_dirs
+      RELATIVE "${clang_root}"
+      "${clang_root}/*"
+    )
+    foreach(clang_version IN LISTS _clang_version_dirs)
+      if(EXISTS "${clang_root}/${clang_version}/include/stddef.h"
+         AND ${clang_version} VERSION_GREATER ${_clang_resource_version}
+      )
+        set(_clang_resource_version "${clang_version}")
+        set(CUDAWRAPPERS_CLANG_RESOURCE_DIR "${clang_root}/${clang_version}")
+      endif()
+    endforeach()
+  endforeach()
   if(CUDAWRAPPERS_BUILD_CUFFT)
+    # The cufft component no longer needs the hipfft development package: it
+    # loads the cuFFT or hipFFT library at run time (see cufft_backend.hpp).
     find_package(hipfft QUIET)
-    if(NOT hipfft_FOUND)
-      message(WARNING "hipfft was not found, cufft component is disabled.")
-      list(REMOVE_ITEM CUDAWRAPPERS_COMPONENTS cufft)
-      set(CUDAWRAPPERS_BUILD_CUFFT OFF)
-    endif()
   endif()
-else()
-  # cudawrappers requires the CUDA Toolkit.If you include cudawrappers in your
+endif()
+
+if(CUDAWRAPPERS_BACKEND_CUDA)
+  # cudawrappers requires the CUDA Toolkit. If you include cudawrappers in your
   # project, you need to include the toolkit yourself
   set(CUDA_MIN_VERSION 10.0)
   find_package(CUDAToolkit ${CUDA_MIN_VERSION} REQUIRED)
