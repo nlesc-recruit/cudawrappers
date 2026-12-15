@@ -1672,9 +1672,6 @@ inline DeviceMemory::DeviceMemory(size_t size, CUmemorytype type,
   } else {
     throw std::runtime_error("Invalid memory type for DeviceMemory");
   }
-  // This constructor owns the allocation: free it through the same backend
-  // that allocated it when the last owner of the shared manager dies, so
-  // copies share ownership and only the final destruction frees.
   int bIdx = _backendIdx;
   CUdeviceptr* slot = new CUdeviceptr{_obj};
   manager = std::shared_ptr<CUdeviceptr>(slot, [bIdx](CUdeviceptr* ptr) {
@@ -1791,11 +1788,11 @@ inline DeviceMemory Stream::memAllocAsync(size_t size) {
 
 inline void Stream::memFreeAsync(DeviceMemory& devMem) {
   checkCudaCall(getBackend(_backendIdx).memFreeAsync(devMem, _obj));
-  // The pointer is now owned by the stream-ordered allocator.  Disarm the
-  // synchronous free-manager (null the slot the deleter reads, then drop the
-  // reference) so the pointer is not freed a second time when the wrapper
-  // dies; copies sharing the manager are disarmed as well.
-  if (devMem.manager) *devMem.manager = 0;
+  // Owned by the stream-ordered allocator now; disarm the free-manager,
+  // also for copies sharing it.
+  if (devMem.manager) {
+    *devMem.manager = 0;
+  }
   devMem.manager.reset();
   devMem = DeviceMemory(CUdeviceptr{});
 }
