@@ -1043,13 +1043,12 @@ inline void devSmResourceSplitByCount(
 inline Error::Error(CUresult result) : _result(result) {}
 inline const char* Error::what() const noexcept {
   const Backend& b = getBackend();
-  if (!b.lib && _result == CUDA_ERROR_NOT_INITIALIZED) {
-    return "No CUDA or HIP driver backend could be loaded";
-  }
   if (b.getErrorString) {
     const char* str{};
     b.getErrorString(static_cast<CUresult_b>(_result), &str);
     if (str) return str;
+  } else if (!b.lib && _result == CUDA_ERROR_NOT_INITIALIZED) {
+    return "No CUDA or HIP driver backend could be loaded";
   }
   return "unknown error";
 }
