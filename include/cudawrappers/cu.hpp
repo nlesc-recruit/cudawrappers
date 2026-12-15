@@ -94,6 +94,7 @@ struct CUmemPoolPtrExportData;
 #ifndef CUDA_SUCCESS
 constexpr CUresult CUDA_SUCCESS = 0;
 #endif
+constexpr CUresult CUDA_ERROR_INVALID_VALUE = 1;
 constexpr CUresult CUDA_ERROR_NOT_FOUND = 500;
 
 // --- Shared type definitions (used by both HIP and non-HIP builds) ---
@@ -1029,13 +1030,14 @@ inline void devSmResourceSplitByCount(
 
 inline Error::Error(CUresult result) : _result(result) {}
 inline const char* Error::what() const noexcept {
-  Backend& b = getBackend(0);
+  const Backend& b = getBackend();
   if (b.getErrorString) {
     const char* str{};
     b.getErrorString(static_cast<CUresult_b>(_result), &str);
     if (str) return str;
   }
-  return "unknown error";
+  return _result == CUDA_ERROR_INVALID_VALUE ? "invalid argument"
+                                             : "unknown error";
 }
 inline Error::operator CUresult() const { return _result; }
 
@@ -1662,14 +1664,13 @@ inline DeviceMemory::DeviceMemory(size_t size, CUmemorytype type,
   _size = size;
   if (type == CU_MEMORYTYPE_DEVICE) {
     if (flags != 0) {
-      throw std::runtime_error(
-          "DeviceMemory: flags are not supported with CU_MEMORYTYPE_DEVICE");
+      throw Error(CUDA_ERROR_INVALID_VALUE);
     }
     checkCudaCall(getBackend(_backendIdx).memAlloc(&_obj, size));
   } else if (type == CU_MEMORYTYPE_UNIFIED) {
     checkCudaCall(getBackend(_backendIdx).memAllocManaged(&_obj, size, flags));
   } else {
-    throw std::runtime_error("Invalid memory type for DeviceMemory");
+    throw Error(CUDA_ERROR_INVALID_VALUE);
   }
 }
 
@@ -1695,9 +1696,8 @@ inline DeviceMemory::DeviceMemory(const HostMemory& hostMemory) {
 inline DeviceMemory::DeviceMemory(const DeviceMemory& other, size_t offset,
                                   size_t size)
     : _size(size) {
-  if (offset + size > other._size) {
-    throw std::runtime_error(
-        "DeviceMemory: offset + size exceeds allocation size");
+  if (offset > other._size || size > other._size - offset) {
+    throw Error(CUDA_ERROR_INVALID_VALUE);
   }
   _obj = other._obj + offset;
 }

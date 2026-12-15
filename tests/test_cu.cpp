@@ -2,8 +2,10 @@
 #include <array>
 #include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_predicate.hpp>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <numeric>
 #include <string>
 #include <vector>
@@ -347,19 +349,9 @@ TEST_CASE("Test cu::DeviceMemory", "[devicememory]") {
     CHECK_NOTHROW(ptr[0] = 42.f);
   }
 
-  SECTION("Test cu::DeviceMemory with invalid CUmemorytype") {
-    const size_t size = 1024;
-    CHECK_THROWS(cu::DeviceMemory(size, CU_MEMORYTYPE_ARRAY));
-    CHECK_THROWS(cu::DeviceMemory(size, CU_MEMORYTYPE_HOST));
-  }
-
-  SECTION("Test cu::DeviceMemory with CU_MEMORYTYPE_DEVICE and flags") {
+  SECTION("Test cu::DeviceMemory with zero flags") {
     const size_t size = 1024;
     CHECK_NOTHROW(cu::DeviceMemory(size, CU_MEMORYTYPE_DEVICE, 0));
-    CHECK_THROWS(
-        cu::DeviceMemory(size, CU_MEMORYTYPE_DEVICE, CU_MEM_ATTACH_GLOBAL));
-    CHECK_THROWS(
-        cu::DeviceMemory(size, CU_MEMORYTYPE_DEVICE, CU_MEM_ATTACH_HOST));
   }
 
   SECTION("Test cu::DeviceMemory offset") {
@@ -369,14 +361,35 @@ TEST_CASE("Test cu::DeviceMemory", "[devicememory]") {
     cu::DeviceMemory mem(size);
     CHECK_NOTHROW(cu::DeviceMemory(mem, offset, slice_size));
   }
+}
 
-  SECTION("Test cu::DeviceMemory invalid offset") {
-    const size_t size = 1024;
-    const size_t offset = 512;
-    const size_t slice_size = 1024;
-    cu::DeviceMemory mem(size);
-    CHECK_THROWS(cu::DeviceMemory(mem, offset, slice_size));
-  }
+TEST_CASE("DeviceMemory reports invalid arguments", "[devicememory]") {
+  const auto invalidValue = Catch::Matchers::Predicate<cu::Error>(
+      [](const cu::Error& error) {
+        return static_cast<CUresult>(error) == CUDA_ERROR_INVALID_VALUE;
+      },
+      "has result CUDA_ERROR_INVALID_VALUE");
+  constexpr size_t size = 1024;
+
+  CHECK_THROWS_MATCHES(cu::DeviceMemory(size, CU_MEMORYTYPE_ARRAY), cu::Error,
+                       invalidValue);
+  CHECK_THROWS_MATCHES(cu::DeviceMemory(size, CU_MEMORYTYPE_HOST), cu::Error,
+                       invalidValue);
+  CHECK_THROWS_MATCHES(
+      cu::DeviceMemory(size, CU_MEMORYTYPE_DEVICE, CU_MEM_ATTACH_GLOBAL),
+      cu::Error, invalidValue);
+  CHECK_THROWS_MATCHES(
+      cu::DeviceMemory(size, CU_MEMORYTYPE_DEVICE, CU_MEM_ATTACH_HOST),
+      cu::Error, invalidValue);
+
+  const cu::DeviceMemory mem(CUdeviceptr{}, size);
+  CHECK_THROWS_MATCHES(cu::DeviceMemory(mem, size / 2, size), cu::Error,
+                       invalidValue);
+  CHECK_THROWS_MATCHES(cu::DeviceMemory(mem, size + 1, 0), cu::Error,
+                       invalidValue);
+  CHECK_THROWS_MATCHES(
+      cu::DeviceMemory(mem, 1, std::numeric_limits<size_t>::max()), cu::Error,
+      invalidValue);
 }
 
 using TestTypes = std::tuple<unsigned char, unsigned short, unsigned int>;
