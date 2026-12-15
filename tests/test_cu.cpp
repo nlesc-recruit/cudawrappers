@@ -615,6 +615,21 @@ static void addOneKernel(void* data) {
 // ============================================================================
 TEST_CASE("Driver: init", "[driver]") { CHECK_NOTHROW(cu::init()); }
 
+TEST_CASE("Driver: backend lookup reports cu::Error", "[driver]") {
+  if (getBackendCount() != 0) {
+    CHECK(&getBackend(0) == &getBackend());
+    return;
+  }
+  try {
+    cu::driverGetVersion();
+    FAIL("Expected cu::Error when no driver backend is loaded");
+  } catch (const cu::Error& error) {
+    CHECK(static_cast<CUresult>(error) == CUDA_ERROR_NOT_INITIALIZED);
+    CHECK(std::string(error.what()) ==
+          "No CUDA or HIP driver backend could be loaded");
+  }
+}
+
 TEST_CASE("Driver: driverGetVersion", "[driver]") {
   cu::init();
   int version = cu::driverGetVersion();
