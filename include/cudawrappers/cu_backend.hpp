@@ -434,8 +434,6 @@ inline std::vector<Backend>& getBackends() {
 
 inline size_t getBackendCount() { return getBackends().size(); }
 
-inline Backend& getBackend(int idx) { return getBackends().at(idx); }
-
 // Resolve a backend by flavor. API-adapter wrappers (arg-order/arity fixes)
 // must dlsym against the library of their OWN flavor: the no-index "front()"
 // choice is only correct in single-backend builds and silently resolves

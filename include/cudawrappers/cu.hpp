@@ -95,6 +95,7 @@ struct CUmemPoolPtrExportData;
 constexpr CUresult CUDA_SUCCESS = 0;
 #endif
 constexpr CUresult CUDA_ERROR_NOT_FOUND = 500;
+constexpr CUresult CUDA_ERROR_NOT_INITIALIZED = 3;
 
 // --- Shared type definitions (used by both HIP and non-HIP builds) ---
 
@@ -467,6 +468,18 @@ class Error : public std::exception {
  private:
   CUresult _result;
 };
+
+}  // namespace cu
+
+inline Backend& getBackend(int idx) {
+  auto& backends = getBackends();
+  if (backends.empty()) {
+    throw cu::Error(CUDA_ERROR_NOT_INITIALIZED);
+  }
+  return backends.at(idx);
+}
+
+namespace cu {
 
 void checkCudaCall(int result);
 
@@ -1029,7 +1042,10 @@ inline void devSmResourceSplitByCount(
 
 inline Error::Error(CUresult result) : _result(result) {}
 inline const char* Error::what() const noexcept {
-  Backend& b = getBackend(0);
+  const Backend& b = getBackend();
+  if (!b.lib && _result == CUDA_ERROR_NOT_INITIALIZED) {
+    return "No CUDA or HIP driver backend could be loaded";
+  }
   if (b.getErrorString) {
     const char* str{};
     b.getErrorString(static_cast<CUresult_b>(_result), &str);
