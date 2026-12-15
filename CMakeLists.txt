@@ -142,6 +142,13 @@ include(cmake/cudawrappers-helper.cmake)
 # hipfft).
 include(cmake/cudawrappers-dependencies.cmake)
 
+# CUDA 13 moved CCCL headers into a separate include subdirectory.
+if(CUDAWRAPPERS_BACKEND_CUDA AND CUDAToolkit_VERSION VERSION_GREATER_EQUAL
+                                 "13.0"
+)
+  set(CUDAWRAPPERS_CUDA_CCCL_FALLBACK True)
+endif()
+
 # NVTX 2 is deprecated since CUDA 12.8, so we use NVTX 3 instead
 if(CUDAToolkit_VERSION VERSION_GREATER_EQUAL "12.8" AND CUDAWRAPPERS_BUILD_NVTX)
   set(CUDAWRAPPERS_USE_NVTX3 True)

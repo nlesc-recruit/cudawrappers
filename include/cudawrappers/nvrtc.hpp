@@ -241,8 +241,12 @@ inline void checkNvrtcCall(int result, bool isHip) {
 }
 
 inline std::vector<std::string> cudaIncludePaths() {
+#if defined(CUDAWRAPPERS_CUDA_CCCL_FALLBACK)
   return detail::getCudaCcclIncludePath(
       detail::tokenize(CUDA_INCLUDE_DIRS, ";"));
+#else
+  return detail::tokenize(CUDA_INCLUDE_DIRS, ";");
+#endif
 }
 
 inline std::vector<std::string> hipIncludePaths() {
