@@ -759,10 +759,12 @@ class DeviceMemory : public Wrapper<CUdeviceptr> {
   // RAII handle for allocations owned by the size constructor: frees the
   // device memory through the allocating backend when the last owner dies.
   // Non-copyable: a copied handle would free the pointer while still owned.
+  // ptr stays writable: Stream::memFreeAsync disarms the shared handle
+  // (including copies) by zeroing the aliased slot.
   struct Owner {
-    CUdeviceptr ptr{0};
-    int backendIdx{0};
-    Owner() = default;
+    const int backendIdx;
+    CUdeviceptr ptr;
+    Owner(CUdeviceptr ptr, int backendIdx) : backendIdx(backendIdx), ptr(ptr) {}
     Owner(const Owner&) = delete;
     Owner& operator=(const Owner&) = delete;
     ~Owner() {
@@ -1688,9 +1690,7 @@ inline DeviceMemory::DeviceMemory(size_t size, CUmemorytype type,
   } else {
     throw std::runtime_error("Invalid memory type for DeviceMemory");
   }
-  auto owner = std::make_shared<Owner>();
-  owner->ptr = _obj;
-  owner->backendIdx = _backendIdx;
+  auto owner = std::make_shared<Owner>(_obj, _backendIdx);
   manager = std::shared_ptr<CUdeviceptr>(owner, &owner->ptr);
 }
 
