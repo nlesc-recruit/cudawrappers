@@ -714,6 +714,7 @@ class Event : public Wrapper<CUevent> {
 
 class DeviceMemory : public Wrapper<CUdeviceptr> {
  public:
+  friend class Stream;
   explicit DeviceMemory(size_t size, CUmemorytype type = CU_MEMORYTYPE_DEVICE,
                         unsigned int flags = 0);
   explicit DeviceMemory(CUdeviceptr ptr);
@@ -769,6 +770,24 @@ class DeviceMemory : public Wrapper<CUdeviceptr> {
   size_t size() const;
 
  private:
+  // RAII handle for allocations owned by the size constructor: frees the
+  // device memory through the allocating backend when the last owner dies.
+  // Non-copyable: a copied handle would free the pointer while still owned.
+  // ptr stays writable: Stream::memFreeAsync disarms the shared handle
+  // (including copies) by zeroing the aliased slot.
+  struct Owner {
+    const int backendIdx;
+    CUdeviceptr ptr;
+    Owner(CUdeviceptr ptr, int backendIdx) : backendIdx(backendIdx), ptr(ptr) {}
+    Owner(const Owner&) = delete;
+    Owner& operator=(const Owner&) = delete;
+    ~Owner() {
+      if (ptr) {
+        getBackend(backendIdx).memFree(ptr);
+      }
+    }
+  };
+
   size_t _size{0};
 };
 
@@ -1689,6 +1708,8 @@ inline DeviceMemory::DeviceMemory(size_t size, CUmemorytype type,
   } else {
     throw std::runtime_error("Invalid memory type for DeviceMemory");
   }
+  auto owner = std::make_shared<Owner>(_obj, _backendIdx);
+  manager = std::shared_ptr<CUdeviceptr>(owner, &owner->ptr);
 }
 
 inline DeviceMemory::DeviceMemory(CUdeviceptr ptr) { _obj = ptr; }
@@ -1799,6 +1820,12 @@ inline DeviceMemory Stream::memAllocAsync(size_t size) {
 
 inline void Stream::memFreeAsync(DeviceMemory& devMem) {
   checkCudaCall(getBackend(_backendIdx).memFreeAsync(devMem, _obj));
+  // Owned by the stream-ordered allocator now; disarm the free-manager,
+  // also for copies sharing it.
+  if (devMem.manager) {
+    *devMem.manager = 0;
+  }
+  devMem.manager.reset();
   devMem = DeviceMemory(CUdeviceptr{});
 }
 

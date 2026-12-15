@@ -251,6 +251,27 @@ TEST_CASE("Test cu::DeviceMemory", "[devicememory]") {
   cu::Device device(0);
   cu::Context context(CU_CTX_SCHED_BLOCKING_SYNC, device);
 
+  SECTION("Test owned cu::DeviceMemory is freed on destruction") {
+    // Repeated allocation and release must return memory to the driver; a
+    // missing free would drop 64 MiB here.
+    const size_t size = 1 << 20;
+    const size_t freeBefore = context.getFreeMemory();
+    for (int i = 0; i < 64; i++) {
+      cu::DeviceMemory mem(size);
+      mem.zero(size);
+    }
+    context.synchronize();
+    CHECK(context.getFreeMemory() + size / 2 >= freeBefore);
+  }
+
+  SECTION("Test Stream::memFreeAsync of an owned cu::DeviceMemory") {
+    // The wrapper must not free a pointer the stream-ordered allocator took.
+    cu::Stream stream;
+    cu::DeviceMemory mem(size_t{1 << 20});
+    CHECK_NOTHROW(stream.memFreeAsync(mem));
+    CHECK_NOTHROW(stream.synchronize());
+  }
+
   SECTION("Test zeroing cu::DeviceMemory asynchronously") {
     const size_t N = 3;
     const size_t size = N * sizeof(int);

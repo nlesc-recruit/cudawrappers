@@ -7,6 +7,8 @@ project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixed
 
+- Restore freeing of `cu::DeviceMemory` owned by the allocating constructor.
+
 - Fix CUDA 13 CCCL discovery in `nvrtc::findIncludePaths()` adds `include/cccl`
   when CMake omits it, so NVRTC can find `<cuda/pipeline>`.
 
