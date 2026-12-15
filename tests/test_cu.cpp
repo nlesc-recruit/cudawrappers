@@ -1072,12 +1072,7 @@ TEST_CASE("DeviceMemory: invalid type throws", "[devicememory]") {
   cu::Context context(CU_CTX_SCHED_BLOCKING_SYNC, dev);
   context.setCurrent();
 
-  try {
-    cu::DeviceMemory unused(1024, CU_MEMORYTYPE_HOST, 0);
-    FAIL("DeviceMemory with invalid CU_MEMORYTYPE_HOST did not throw");
-  } catch (const std::runtime_error&) {
-    // Expected.
-  }
+  CHECK_THROWS_AS(cu::DeviceMemory(1024, CU_MEMORYTYPE_HOST, 0), cu::Error);
 }
 
 TEST_CASE("DeviceMemory: flags with device type throws", "[devicememory]") {
@@ -1086,12 +1081,7 @@ TEST_CASE("DeviceMemory: flags with device type throws", "[devicememory]") {
   cu::Context context(CU_CTX_SCHED_BLOCKING_SYNC, dev);
   context.setCurrent();
 
-  try {
-    cu::DeviceMemory unused(1024, CU_MEMORYTYPE_DEVICE, 1);
-    FAIL("DeviceMemory with CU_MEMORYTYPE_DEVICE did not throw");
-  } catch (const std::runtime_error&) {
-    // Expected.
-  }
+  CHECK_THROWS_AS(cu::DeviceMemory(1024, CU_MEMORYTYPE_DEVICE, 1), cu::Error);
 }
 
 TEST_CASE("DeviceMemory: copy from host", "[devicememory]") {
@@ -1125,12 +1115,7 @@ TEST_CASE("DeviceMemory: offset slicing", "[devicememory]") {
   }
 
   SECTION("Offset exceeds bounds throws") {
-    try {
-      cu::DeviceMemory unused(base, 513, 512);
-      FAIL("DeviceMemory with out-of-bounds offset did not throw");
-    } catch (const std::runtime_error&) {
-      // Expected.
-    }
+    CHECK_THROWS_AS(cu::DeviceMemory(base, 513, 512), cu::Error);
   }
 
   SECTION("Zero-size offset at end") {
