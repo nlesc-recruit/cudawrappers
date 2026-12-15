@@ -1148,7 +1148,7 @@ inline int Device::getCount(int backendIdx) {
   // enumeration.
   if (result == CUDA_ERROR_NO_DEVICE || result == CUDA_ERROR_NOT_INITIALIZED) {
     return 0;
-}
+  }
   checkCudaCall(result);
   return nrDevices;
 }
