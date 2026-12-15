@@ -96,6 +96,7 @@ constexpr CUresult CUDA_SUCCESS = 0;
 #endif
 constexpr CUresult CUDA_ERROR_NOT_FOUND = 500;
 constexpr CUresult CUDA_ERROR_NOT_INITIALIZED = 3;
+constexpr CUresult CUDA_ERROR_NO_DEVICE = 100;
 
 // --- Shared type definitions (used by both HIP and non-HIP builds) ---
 
