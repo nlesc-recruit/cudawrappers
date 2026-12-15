@@ -7,8 +7,8 @@ project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixed
 
-- Restore freeing of `cu::DeviceMemory` owned by the allocating constructor:
-  the dual-backend branch had lost the free-manager, so every owned device
+- Restore freeing of `cu::DeviceMemory` owned by the allocating constructor: the
+  dual-backend branch had lost the free-manager, so every owned device
   allocation leaked. `cu::Stream::memFreeAsync` releases that manager before
   returning the pointer to the stream-ordered allocator.
 
