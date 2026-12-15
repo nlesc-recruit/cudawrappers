@@ -146,6 +146,14 @@ struct Backend {
   CUresult_b (*deviceSetMemPool)(CUdevice_b, CUmemoryPool_b);
   CUresult_b (*deviceGetLuid)(char*, unsigned int*, CUdevice_b);
   CUresult_b (*deviceGetP2PAttribute)(int*, int, CUdevice_b, CUdevice_b);
+  CUresult_b (*deviceGetHostAtomicCapabilities)(unsigned int*, const void*,
+                                                unsigned int, CUdevice_b);
+  CUresult_b (*deviceGetP2PAtomicCapabilities)(unsigned int*, const void*,
+                                               unsigned int, CUdevice_b,
+                                               CUdevice_b);
+  CUresult_b (*deviceRegisterAsyncNotification)(CUdevice_b, void*, void*,
+                                                void*);
+  CUresult_b (*deviceUnregisterAsyncNotification)(CUdevice_b, void*);
   CUresult_b (*deviceCanAccessPeer)(int*, CUdevice_b, CUdevice_b);
   CUresult_b (*deviceGetTexture1DLinearMaxWidth)(size_t*, int, unsigned int,
                                                  CUdevice_b);
@@ -474,6 +482,11 @@ inline Backend loadCudaBackend() {
   LOAD(deviceSetMemPool, "cuDeviceSetMemPool");
   LOAD(deviceGetLuid, "cuDeviceGetLuid");
   LOAD(deviceGetP2PAttribute, "cuDeviceGetP2PAttribute");
+  LOAD(deviceGetHostAtomicCapabilities, "cuDeviceGetHostAtomicCapabilities");
+  LOAD(deviceGetP2PAtomicCapabilities, "cuDeviceGetP2PAtomicCapabilities");
+  LOAD(deviceRegisterAsyncNotification, "cuDeviceRegisterAsyncNotification");
+  LOAD(deviceUnregisterAsyncNotification,
+       "cuDeviceUnregisterAsyncNotification");
   LOAD(deviceCanAccessPeer, "cuDeviceCanAccessPeer");
   LOAD(deviceGetTexture1DLinearMaxWidth, "cuDeviceGetTexture1DLinearMaxWidth");
   LOAD(deviceGraphMemTrim, "cuDeviceGraphMemTrim");
