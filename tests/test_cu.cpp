@@ -2,7 +2,6 @@
 #include <array>
 #include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/matchers/catch_matchers_predicate.hpp>
 #include <cstring>
 #include <iostream>
 #include <limits>
@@ -364,32 +363,25 @@ TEST_CASE("Test cu::DeviceMemory", "[devicememory]") {
 }
 
 TEST_CASE("DeviceMemory reports invalid arguments", "[devicememory]") {
-  const auto invalidValue = Catch::Matchers::Predicate<cu::Error>(
-      [](const cu::Error& error) {
-        return static_cast<CUresult>(error) == CUDA_ERROR_INVALID_VALUE;
-      },
-      "has result CUDA_ERROR_INVALID_VALUE");
+  const auto checkInvalidValue = [](const auto&... args) {
+    try {
+      cu::DeviceMemory unused(args...);
+      FAIL("Expected cu::Error for invalid DeviceMemory arguments");
+    } catch (const cu::Error& error) {
+      CHECK(static_cast<CUresult>(error) == CUDA_ERROR_INVALID_VALUE);
+    }
+  };
   constexpr size_t size = 1024;
 
-  CHECK_THROWS_MATCHES(cu::DeviceMemory(size, CU_MEMORYTYPE_ARRAY), cu::Error,
-                       invalidValue);
-  CHECK_THROWS_MATCHES(cu::DeviceMemory(size, CU_MEMORYTYPE_HOST), cu::Error,
-                       invalidValue);
-  CHECK_THROWS_MATCHES(
-      cu::DeviceMemory(size, CU_MEMORYTYPE_DEVICE, CU_MEM_ATTACH_GLOBAL),
-      cu::Error, invalidValue);
-  CHECK_THROWS_MATCHES(
-      cu::DeviceMemory(size, CU_MEMORYTYPE_DEVICE, CU_MEM_ATTACH_HOST),
-      cu::Error, invalidValue);
+  checkInvalidValue(size, CU_MEMORYTYPE_ARRAY);
+  checkInvalidValue(size, CU_MEMORYTYPE_HOST);
+  checkInvalidValue(size, CU_MEMORYTYPE_DEVICE, CU_MEM_ATTACH_GLOBAL);
+  checkInvalidValue(size, CU_MEMORYTYPE_DEVICE, CU_MEM_ATTACH_HOST);
 
   const cu::DeviceMemory mem(CUdeviceptr{}, size);
-  CHECK_THROWS_MATCHES(cu::DeviceMemory(mem, size / 2, size), cu::Error,
-                       invalidValue);
-  CHECK_THROWS_MATCHES(cu::DeviceMemory(mem, size + 1, 0), cu::Error,
-                       invalidValue);
-  CHECK_THROWS_MATCHES(
-      cu::DeviceMemory(mem, 1, std::numeric_limits<size_t>::max()), cu::Error,
-      invalidValue);
+  checkInvalidValue(mem, size / 2, size);
+  checkInvalidValue(mem, size + 1, 0);
+  checkInvalidValue(mem, 1, std::numeric_limits<size_t>::max());
 }
 
 using TestTypes = std::tuple<unsigned char, unsigned short, unsigned int>;
@@ -1072,7 +1064,12 @@ TEST_CASE("DeviceMemory: invalid type throws", "[devicememory]") {
   cu::Context context(CU_CTX_SCHED_BLOCKING_SYNC, dev);
   context.setCurrent();
 
-  CHECK_THROWS_AS(cu::DeviceMemory(1024, CU_MEMORYTYPE_HOST, 0), cu::Error);
+  try {
+    cu::DeviceMemory unused(1024, CU_MEMORYTYPE_HOST, 0);
+    FAIL("DeviceMemory with invalid CU_MEMORYTYPE_HOST did not throw");
+  } catch (const cu::Error& error) {
+    CHECK(static_cast<CUresult>(error) == CUDA_ERROR_INVALID_VALUE);
+  }
 }
 
 TEST_CASE("DeviceMemory: flags with device type throws", "[devicememory]") {
@@ -1081,7 +1078,12 @@ TEST_CASE("DeviceMemory: flags with device type throws", "[devicememory]") {
   cu::Context context(CU_CTX_SCHED_BLOCKING_SYNC, dev);
   context.setCurrent();
 
-  CHECK_THROWS_AS(cu::DeviceMemory(1024, CU_MEMORYTYPE_DEVICE, 1), cu::Error);
+  try {
+    cu::DeviceMemory unused(1024, CU_MEMORYTYPE_DEVICE, 1);
+    FAIL("DeviceMemory with CU_MEMORYTYPE_DEVICE did not throw");
+  } catch (const cu::Error& error) {
+    CHECK(static_cast<CUresult>(error) == CUDA_ERROR_INVALID_VALUE);
+  }
 }
 
 TEST_CASE("DeviceMemory: copy from host", "[devicememory]") {
@@ -1115,7 +1117,12 @@ TEST_CASE("DeviceMemory: offset slicing", "[devicememory]") {
   }
 
   SECTION("Offset exceeds bounds throws") {
-    CHECK_THROWS_AS(cu::DeviceMemory(base, 513, 512), cu::Error);
+    try {
+      cu::DeviceMemory unused(base, 513, 512);
+      FAIL("DeviceMemory with out-of-bounds offset did not throw");
+    } catch (const cu::Error& error) {
+      CHECK(static_cast<CUresult>(error) == CUDA_ERROR_INVALID_VALUE);
+    }
   }
 
   SECTION("Zero-size offset at end") {
