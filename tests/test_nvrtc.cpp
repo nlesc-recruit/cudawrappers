@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
 #include <string>
@@ -111,6 +112,31 @@ TEST_CASE("Test nvrtc::findIncludePaths", "[helper]") {
 
   CHECK(non_empty_paths > 0);
 }
+
+#if !defined(__HIP__) && defined(CUDA_VERSION) && CUDA_VERSION >= 13000
+TEST_CASE("NVRTC finds the CUDA 13 CCCL include path", "[helper]") {
+  const auto configuredPaths = nvrtc::detail::tokenize(CUDA_INCLUDE_DIRS, ";");
+  const auto hasCccl = [](const std::filesystem::path &path) {
+    return !path.empty() &&
+           std::filesystem::is_regular_file(path / "cccl/cuda/pipeline");
+  };
+  const auto cudaInclude =
+      std::find_if(configuredPaths.begin(), configuredPaths.end(), hasCccl);
+  REQUIRE(cudaInclude != configuredPaths.end());
+
+  const auto ccclPath = (std::filesystem::path(*cudaInclude) / "cccl").string();
+  const std::vector<std::string> expected{*cudaInclude, ccclPath};
+  CHECK(nvrtc::detail::getCudaCcclIncludePath({*cudaInclude}) == expected);
+  CHECK(nvrtc::detail::getCudaCcclIncludePath(expected) == expected);
+
+  const auto paths = nvrtc::findIncludePaths();
+  CHECK(std::any_of(
+      paths.begin(), paths.end(), [](const std::filesystem::path &path) {
+        const auto header = path / "cuda/pipeline";
+        return !path.empty() && std::filesystem::is_regular_file(header);
+      }));
+}
+#endif
 
 TEST_CASE("Test nvrtc::version", "[version]") {
   auto [major, minor] = nvrtc::version();

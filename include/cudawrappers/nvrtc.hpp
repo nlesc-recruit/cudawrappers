@@ -12,6 +12,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #if !defined(__HIP__)
@@ -42,6 +43,28 @@ inline std::vector<std::string> tokenize(const std::string &input,
   }
   tokens.push_back(s);
   return tokens;
+}
+
+inline std::vector<std::string> getCudaCcclIncludePath(
+    std::vector<std::string> paths) {
+  for (const std::filesystem::path &path : paths) {
+    std::filesystem::path normalized = path.lexically_normal();
+    if (!normalized.has_filename()) normalized = normalized.parent_path();
+    if (normalized.filename() == "cccl") return paths;
+  }
+
+  // CUDA 13 moved libcu++ into include/cccl, which CMake may not list.
+  for (const std::string &path : paths) {
+    if (path.empty()) continue;
+    const auto ccclPath = std::filesystem::path(path) / "cccl";
+    std::error_code ec;
+    if (std::filesystem::is_directory(ccclPath, ec)) {
+      paths.push_back(ccclPath.string());
+      break;
+    }
+  }
+
+  return paths;
 }
 
 // Load the NVRTC builtins library, required by libnvrtc on some systems.
@@ -218,7 +241,12 @@ inline void checkNvrtcCall(int result, bool isHip) {
 }
 
 inline std::vector<std::string> cudaIncludePaths() {
+#if defined(CUDAWRAPPERS_CUDA_CCCL_FALLBACK)
+  return detail::getCudaCcclIncludePath(
+      detail::tokenize(CUDA_INCLUDE_DIRS, ";"));
+#else
   return detail::tokenize(CUDA_INCLUDE_DIRS, ";");
+#endif
 }
 
 inline std::vector<std::string> hipIncludePaths() {
@@ -482,12 +510,6 @@ inline std::vector<std::string> includeOptions(const cu::Device &device) {
     for (const std::string &dir : cudaIncludePaths()) {
       if (dir.empty()) continue;
       options.push_back("-I" + dir);
-      // CUDA_Toolkit_INCLUDE_DIRS does not always list the cccl subdir
-      // (which holds <cuda/std/...> pulled in by <cooperative_groups/...>);
-      // add it explicitly when present so NVRTC can find those headers.
-      std::filesystem::path ccclDir = std::filesystem::path(dir) / "cccl";
-      if (std::filesystem::exists(ccclDir / "cuda" / "std" / "type_traits"))
-        options.push_back("-I" + ccclDir.string());
     }
     return options;
   }
