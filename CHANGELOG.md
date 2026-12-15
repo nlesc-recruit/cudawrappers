@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file. This
 project adheres to [Semantic Versioning](http://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- Restored CUDA 13 CCCL discovery on `amd-port`: `nvrtc::findIncludePaths()`
+  adds `include/cccl` when CMake omits it, so NVRTC can find `<cuda/pipeline>`.
+
 ## [1.1.0] - 2026-11-25
 
 ### Added
