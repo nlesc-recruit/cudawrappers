@@ -82,6 +82,8 @@ typedef void (*CUhostFn)(void*);
 constexpr CUresult CUDA_SUCCESS = 0;
 #endif
 constexpr CUresult CUDA_ERROR_NOT_FOUND = 500;
+constexpr CUresult CUDA_ERROR_NOT_INITIALIZED = 3;
+constexpr CUresult CUDA_ERROR_NO_DEVICE = 100;
 
 // --- Shared type definitions (used by both HIP and non-HIP builds) ---
 
@@ -435,6 +437,18 @@ class Error : public std::exception {
  private:
   CUresult _result;
 };
+
+}  // namespace cu
+
+inline Backend& getBackend(int idx) {
+  auto& backends = getBackends();
+  if (backends.empty()) {
+    throw cu::Error(CUDA_ERROR_NOT_INITIALIZED);
+  }
+  return backends.at(idx);
+}
+
+namespace cu {
 
 void checkCudaCall(int result);
 
@@ -1012,11 +1026,13 @@ inline void devSmResourceSplitByCount(
 
 inline Error::Error(CUresult result) : _result(result) {}
 inline const char* Error::what() const noexcept {
-  Backend& b = getBackend(0);
+  const Backend& b = getBackend();
   if (b.getErrorString) {
     const char* str{};
     b.getErrorString(static_cast<CUresult_b>(_result), &str);
     if (str) return str;
+  } else if (!b.lib && _result == CUDA_ERROR_NOT_INITIALIZED) {
+    return "No CUDA or HIP driver backend could be loaded";
   }
   return "unknown error";
 }
@@ -1083,7 +1099,9 @@ inline int Device::getCount(int backendIdx) {
   // (3) from deviceGetCount after cuInit reported CUDA_ERROR_NO_DEVICE.
   // Treat both as zero devices rather than aborting the multi-backend
   // enumeration.
-  if (result == 100 || result == 3) return 0;
+  if (result == CUDA_ERROR_NO_DEVICE || result == CUDA_ERROR_NOT_INITIALIZED) {
+    return 0;
+  }
   checkCudaCall(result);
   return nrDevices;
 }
