@@ -1145,7 +1145,8 @@ inline int Device::getCount(int backendIdx) {
   // (3) from deviceGetCount after cuInit reported CUDA_ERROR_NO_DEVICE.
   // Treat both as zero devices rather than aborting the multi-backend
   // enumeration.
-  if (result == 100 || result == 3) return 0;
+  if (result == CUDA_ERROR_NO_DEVICE || result == CUDA_ERROR_NOT_INITIALIZED)
+    return 0;
   checkCudaCall(result);
   return nrDevices;
 }
