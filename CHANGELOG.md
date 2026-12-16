@@ -9,6 +9,7 @@ project adheres to [Semantic Versioning](http://semver.org/).
 
 - Fix CUDA 13 CCCL discovery in `nvrtc::findIncludePaths()` adds `include/cccl`
   when CMake omits it, so NVRTC can find `<cuda/pipeline>`.
+
 - Invalid `cu::DeviceMemory` arguments now throw
   `cu::Error(CUDA_ERROR_INVALID_VALUE)`.
 
