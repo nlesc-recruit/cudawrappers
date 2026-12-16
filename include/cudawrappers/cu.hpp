@@ -94,6 +94,7 @@ struct CUmemPoolPtrExportData;
 #ifndef CUDA_SUCCESS
 constexpr CUresult CUDA_SUCCESS = 0;
 #endif
+constexpr CUresult CUDA_ERROR_INVALID_VALUE = 1;
 constexpr CUresult CUDA_ERROR_NOT_FOUND = 500;
 constexpr CUresult CUDA_ERROR_NOT_INITIALIZED = 3;
 constexpr CUresult CUDA_ERROR_NO_DEVICE = 100;
@@ -1070,7 +1071,8 @@ inline const char* Error::what() const noexcept {
   } else if (!b.lib && _result == CUDA_ERROR_NOT_INITIALIZED) {
     return "No CUDA or HIP driver backend could be loaded";
   }
-  return "unknown error";
+  return _result == CUDA_ERROR_INVALID_VALUE ? "invalid argument"
+                                             : "unknown error";
 }
 inline Error::operator CUresult() const { return _result; }
 
@@ -1699,14 +1701,13 @@ inline DeviceMemory::DeviceMemory(size_t size, CUmemorytype type,
   _size = size;
   if (type == CU_MEMORYTYPE_DEVICE) {
     if (flags != 0) {
-      throw std::runtime_error(
-          "DeviceMemory: flags are not supported with CU_MEMORYTYPE_DEVICE");
+      throw Error(CUDA_ERROR_INVALID_VALUE);
     }
     checkCudaCall(getBackend(_backendIdx).memAlloc(&_obj, size));
   } else if (type == CU_MEMORYTYPE_UNIFIED) {
     checkCudaCall(getBackend(_backendIdx).memAllocManaged(&_obj, size, flags));
   } else {
-    throw std::runtime_error("Invalid memory type for DeviceMemory");
+    throw Error(CUDA_ERROR_INVALID_VALUE);
   }
   auto owner = std::make_shared<Owner>(_obj, _backendIdx);
   manager = std::shared_ptr<CUdeviceptr>(owner, &owner->ptr);
@@ -1734,9 +1735,8 @@ inline DeviceMemory::DeviceMemory(const HostMemory& hostMemory) {
 inline DeviceMemory::DeviceMemory(const DeviceMemory& other, size_t offset,
                                   size_t size)
     : _size(size) {
-  if (offset + size > other._size) {
-    throw std::runtime_error(
-        "DeviceMemory: offset + size exceeds allocation size");
+  if (offset > other._size || size > other._size - offset) {
+    throw Error(CUDA_ERROR_INVALID_VALUE);
   }
   _obj = other._obj + offset;
 }
