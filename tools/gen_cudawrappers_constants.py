@@ -11,7 +11,6 @@ Usage:
     tools/gen_cudawrappers_constants.py /path/to/cuda.h
     tools/gen_cudawrappers_constants.py --check /path/to/cuda.h  # exit 1 on drift
 """
-
 import argparse
 import os
 import re
@@ -336,8 +335,19 @@ def main():
         # CI checks against 13.0); that is the superset property of GEN_ENUMS.
         committed = parse_generated(current)
         fresh = parse_generated(text)
+        # Version sentinels track the toolkit's enum length, so they differ
+        # per CUDA release by design (13.0: CU_DEVICE_ATTRIBUTE_MAX=153,
+        # 13.3: 160). cudawrappers internals do not use them; skip their
+        # value comparison.
+        skip_value = {
+            "CU_DEVICE_ATTRIBUTE_MAX",
+            "CU_FUNC_ATTRIBUTE_MAX",
+            "CU_JIT_NUM_OPTIONS",
+        }
         problems = []
         for name, value in fresh.items():
+            if name in skip_value:
+                continue
             if name not in committed:
                 problems.append(f"{name}: generated but not committed")
             elif committed[name] != value:
