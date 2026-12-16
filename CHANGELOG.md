@@ -5,6 +5,13 @@ project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The CUDA driver API constants for the headerless build path are generated from
+  `cuda.h` by `tools/gen_cudawrappers_constants.py` into
+  `cudawrappers_constants.hpp` instead of hand-mirrored in `cu.hpp`. CI
+  regenerates the header and fails on drift.
+
 ### Fixed
 
 - Restore freeing of `cu::DeviceMemory` owned by the allocating constructor.

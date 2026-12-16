@@ -76,3 +76,31 @@ jobs:
           cmake -DCUDAWRAPPERS_BUILD_TESTING=True -DCUDAWRAPPERS_COMPONENTS='cu;cufft;nvrtc' -DCUDAWRAPPERS_BACKEND=HIP -DGPU_TARGETS=gfx1101 -S . -B build -DCMAKE_INSTALL_PREFIX=install
           cmake --build build -j
           cmake --install build
+
+  constants-drift:
+    name: generated constants are up to date
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v3
+      - name: Install CUDA
+        uses: Jimver/cuda-toolkit@v0.2.35
+        with:
+          cuda: "12.9.1"
+          method: "network"
+          sub-packages: '["runtime", "nvcc"]'
+          linux-local-args: '["--toolkit"]'
+      - name: Locate cuda.h
+        id: cuda
+        shell: bash -el {0}
+        run: |
+          H=$(find "$CUDA_PATH" -name cuda.h -path "*include*" | head -1)
+          echo "cuda_h=$H" >> "$GITHUB_OUTPUT"
+          test -n "$H"
+      - name: Regenerate and diff constants values
+        shell: bash -el {0}
+        run: python3 tools/gen_cudawrappers_constants.py --check '${{ steps.cuda.outputs.cuda_h }}'
+      - name: Headerless compile smoke test
+        shell: bash -el {0}
+        run: |
+          g++ -std=c++17 -I include tools/check_generated_constants.cpp -o /tmp/check_generated_constants
+          /tmp/check_generated_constants
