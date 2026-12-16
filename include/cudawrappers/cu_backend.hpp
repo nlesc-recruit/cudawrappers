@@ -1019,7 +1019,7 @@ inline int cudaToHipDeviceAttribute(int cudaAttr) {
 
 // --- HIP dlsym-based wrappers (header-free) ---
 inline int hipEventRecordWrapper(void* stream, void* event) {
-  Backend& b = getFlavorBackend(false);
+  const Backend& b = getFlavorBackend(false);
   if (!b.lib) return 1;
   using Fn = int (*)(void*, void*);
   static Fn fn = util::loadSymbol<Fn>(b.lib, "hipEventRecord");
@@ -1032,7 +1032,7 @@ inline int hipEventRecordWrapper(void* stream, void* event) {
 // Passing an uninitialized value here crashes the ROCm runtime (it enables a
 // graph-capture code path in hipStreamWaitEvent).
 inline int hipStreamWaitEventWrapper(void* stream, void* event) {
-  Backend& b = getFlavorBackend(false);
+  const Backend& b = getFlavorBackend(false);
   if (!b.lib) return 1;
   using Fn = int (*)(void*, void*, unsigned int);
   static Fn fn = util::loadSymbol<Fn>(b.lib, "hipStreamWaitEvent");
@@ -1048,7 +1048,7 @@ inline int hipLaunchCooperativeKernelWrapper(
     unsigned int gridDimZ, unsigned int blockDimX, unsigned int blockDimY,
     unsigned int blockDimZ, unsigned int sharedMemBytes, void* stream,
     void** kernelParams, void** /* extra */) {
-  Backend& b = getFlavorBackend(false);
+  const Backend& b = getFlavorBackend(false);
   if (!b.lib) return 1;
   using Fn =
       int (*)(void*, unsigned int, unsigned int, unsigned int, unsigned int,
