@@ -447,7 +447,7 @@ enum CUjit_option {
   CU_JIT_NUM_OPTIONS = 301,
 };
 
-// --- flag groups cuda.h spells as enum, cu.hpp exposes as constexpr ---
+// --- flag groups cuda.h spells as enum, exposed as constexpr ---
 constexpr unsigned int CU_EVENT_DEFAULT = 0x0;
 constexpr unsigned int CU_EVENT_BLOCKING_SYNC = 0x1;
 constexpr unsigned int CU_EVENT_DISABLE_TIMING = 0x2;
@@ -478,7 +478,7 @@ constexpr unsigned int CU_MEMHOSTREGISTER_PORTABLE = 0x01;
 constexpr unsigned int CU_MEMHOSTREGISTER_DEVICEMAP = 0x02;
 constexpr unsigned int CU_MEMHOSTREGISTER_READ_ONLY = 0x08;
 
-// --- carry-over: names not in CUDA 13.3 cuda.h (hand-curated) ---
+// --- carry-over: names not in CUDA 13.3 cuda.h ---
 constexpr unsigned int CU_GRAPH_DEFAULT = 0;
 constexpr unsigned int CU_GREEN_CTX_DEFAULT_STREAM = 0x01;
 constexpr int CU_MEM_LOCATION_TYPE_DEVICE = 1;

@@ -87,12 +87,18 @@ jobs:
         with:
           cuda: "13.0.2"
           method: "network"
-          sub-packages: '["runtime"]'
+          sub-packages: '["runtime", "nvcc"]'
           linux-local-args: '["--toolkit"]'
-      - name: Regenerate and diff constants header
+      - name: Locate cuda.h
+        id: cuda
         shell: bash -el {0}
         run: |
-          python3 tools/gen_cudawrappers_constants.py --check "$CUDA_BIN_DIR/../include/cuda.h"
+          H=$(find "$CUDA_PATH" -name cuda.h -path "*include*" | head -1)
+          echo "cuda_h=$H" >> "$GITHUB_OUTPUT"
+          test -n "$H"
+      - name: Regenerate and diff constants values
+        shell: bash -el {0}
+        run: python3 tools/gen_cudawrappers_constants.py --check '${{ steps.cuda.outputs.cuda_h }}'
       - name: Headerless compile smoke test
         shell: bash -el {0}
         run: |

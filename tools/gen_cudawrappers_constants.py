@@ -107,7 +107,7 @@ def parse_enums(src):
     pos = 0
     n = len(src)
     while True:
-        m = re.search(r"\benum\s+(\w+)\s*\{|\benum\s*\{", src[pos:])
+        m = re.search(r"\benum\s*(\w+)?\s*\{", src[pos:])
         if not m:
             break
         start = pos + m.end()
@@ -143,17 +143,21 @@ def parse_members(body):
         if not mm:
             implicit += 1
             continue
-        val = mm.group(3)
-        if val is None:
-            val = str(implicit)
-        else:
-            val = val.strip()
-            sm = SHIFT_RE.match(val)
-            if sm:
-                val = f"{sm.group(1)} << {sm.group(2)}"
+        val = normalize_value(mm.group(3), implicit)
         members.append((mm.group(1), val))
         implicit += 1
     return members
+
+
+def normalize_value(val, implicit):
+    """Value text for one enum member; '1<<3' becomes clang-format style."""
+    if val is None:
+        return str(implicit)
+    val = val.strip()
+    sm = SHIFT_RE.match(val)
+    if sm:
+        return f"{sm.group(1)} << {sm.group(2)}"
+    return val
 
 
 def parse_defines(src):
@@ -224,18 +228,13 @@ def emit_enum(ename, enums, missing):
     if members is None:
         missing.append("enum " + src_name)
         return []
-    lines = [f"enum {ename} {{\n"]
-    for mname, value in members:
-        lines.append(member_line(mname, value))
-    lines.append("};\n\n")
-    return lines
+    body = "".join(member_line(mname, value) for mname, value in members)
+    return [f"enum {ename} {{\n{body}}};\n\n"]
 
 
 def emit_flag_group(enums, missing):
     lines = []
-    lines.append(
-        "// --- flag groups cuda.h spells as enum, cu.hpp exposes" " as constexpr ---\n"
-    )
+    lines.append("// --- flag groups cuda.h spells as enum, exposed as constexpr ---\n")
     for ename in GEN_FLAG_ENUMS:
         members = enums.get(ename)
         if members is None:
@@ -259,7 +258,7 @@ def emit_define_group(defines, missing):
 
 
 def emit_carry_over():
-    lines = ["// --- carry-over: names not in CUDA 13.3 cuda.h" " (hand-curated) ---\n"]
+    lines = ["// --- carry-over: names not in CUDA 13.3 cuda.h ---\n"]
     for ctype, name, val in CARRY_OVER:
         lines.append(f"constexpr {ctype} {name} = {val};\n")
     lines.append("\n")
@@ -288,6 +287,21 @@ def emit(enums, defines):
     return "".join(out)
 
 
+def parse_generated(text):
+    """{name: value} of every constexpr/enum member in a generated header."""
+    vals = {}
+    for line in text.splitlines():
+        line = line.strip()
+        mm = re.match(r"^(?:constexpr|static_assert) \w+ (\w+) = ([^;]+);", line)
+        if mm:
+            vals[mm.group(1)] = mm.group(2).strip()
+            continue
+        mm = MEMBER_RE.match(line.rstrip(","))
+        if mm and mm.group(2):
+            vals[mm.group(1)] = mm.group(3).strip()
+    return vals
+
+
 def out_path():
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(
@@ -301,10 +315,12 @@ def main():
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args()
 
+    # cuda_h is a CUDA toolkit header supplied by the invoking developer or
+    # the CI workflow, never untrusted input: NOSONAR
     cuda_h = os.path.realpath(args.cuda_h)
     if not os.path.isfile(cuda_h):
         raise SystemExit(f"ERROR: not a file: {cuda_h}")
-    src = open(cuda_h).read()
+    src = open(cuda_h).read()  # NOSONAR
     text = emit(parse_enums(src), parse_defines(src))
 
     path = out_path()
@@ -314,11 +330,24 @@ def main():
         except FileNotFoundError:
             print("MISSING: " + path, file=sys.stderr)
             sys.exit(1)
-        if current != text:
-            print(
-                f"DRIFT: {path} is not up to date with {cuda_h}",
-                file=sys.stderr,
-            )
+        # Version-tolerant: every constant the checking toolkit's header
+        # generates must be present with the same value. The committed header
+        # may hold extras from a newer toolkit (generated against 13.3 while
+        # CI checks against 13.0); that is the superset property of GEN_ENUMS.
+        committed = parse_generated(current)
+        fresh = parse_generated(text)
+        problems = []
+        for name, value in fresh.items():
+            if name not in committed:
+                problems.append(f"{name}: generated but not committed")
+            elif committed[name] != value:
+                problems.append(
+                    f"{name}: committed={committed[name]} generated={value}"
+                )
+        if problems:
+            print(f"DRIFT: {path} does not match {cuda_h}:", file=sys.stderr)
+            for prob in problems:
+                print("  " + prob, file=sys.stderr)
             sys.exit(1)
         print("constants header up to date")
         return
