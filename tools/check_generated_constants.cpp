@@ -1,7 +1,7 @@
 // Compile-time check of the generated constants header WITHOUT any CUDA
 // installation: compile with plain g++ and no CUDA include paths.
 //
-//     g++ -std=c++17 -I include tools/headerless_smoke.cpp -o smoke && ./smoke
+//     g++ -std=c++17 -I include tools/check_generated_constants.cpp -o check && ./check
 //
 // CUresult is normally provided by cuda.h; declare it so the header can be
 // parsed standalone.

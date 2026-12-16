@@ -102,5 +102,5 @@ jobs:
       - name: Headerless compile smoke test
         shell: bash -el {0}
         run: |
-          g++ -std=c++17 -I include tools/headerless_smoke.cpp -o /tmp/hl_smoke
-          /tmp/hl_smoke
+          g++ -std=c++17 -I include tools/check_generated_constants.cpp -o /tmp/check_generated_constants
+          /tmp/check_generated_constants
