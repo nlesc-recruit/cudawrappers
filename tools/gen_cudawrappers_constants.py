@@ -330,10 +330,13 @@ def main():
         except FileNotFoundError:
             print("MISSING: " + path, file=sys.stderr)
             sys.exit(1)
-        # Version-tolerant: every constant the checking toolkit's header
-        # generates must be present with the same value. The committed header
-        # may hold extras from a newer toolkit (generated against 13.3 while
-        # CI checks against 13.0); that is the superset property of GEN_ENUMS.
+        # Version-tolerant: every constant the checking toolkit generates
+        # must be present with the same value. The committed header is
+        # generated against the newest toolkit we support (13.3) and may
+        # is generated against the newest toolkit we support (13.3) and may
+        # hold additive extras over the oldest (12.9.1, used by CI); that is
+        # the superset property of GEN_ENUMS.
+
         committed = parse_generated(current)
         fresh = parse_generated(text)
         # Version sentinels track the toolkit's enum length, so they differ
