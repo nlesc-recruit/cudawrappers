@@ -24,6 +24,10 @@ project adheres to [Semantic Versioning](http://semver.org/).
 - Invalid `cu::DeviceMemory` arguments now throw
   `cu::Error(CUDA_ERROR_INVALID_VALUE)`.
 
+- Load `libnvrtc` from an absolute path resolved from `CUDA_HOME`/`CUDA_PATH`
+  (falling back to the bare soname) so `dlpi_name` keeps a slash and consumers
+  that walk `dl_iterate_phdr` (libtcc) can recover CUDA's include directory.
+
 ## [1.1.0] - 2026-11-25
 
 ### Added
