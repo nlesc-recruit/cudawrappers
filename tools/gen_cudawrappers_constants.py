@@ -11,6 +11,7 @@ Usage:
     tools/gen_cudawrappers_constants.py /path/to/cuda.h
     tools/gen_cudawrappers_constants.py --check /path/to/cuda.h  # exit 1 on drift
 """
+
 import argparse
 import os
 import re
