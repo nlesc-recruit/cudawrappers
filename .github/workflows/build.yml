@@ -81,9 +81,9 @@ jobs:
     name: generated constants are up to date
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@f43a0e5ff2bd294095638e18286ca9a3d1956744  # v3.6.0
+      - uses: actions/checkout@v3
       - name: Install CUDA
-        uses: Jimver/cuda-toolkit@3d45d157f327c09c04b50ee6ccdea2d9d017ec76  # v0.2.35
+        uses: Jimver/cuda-toolkit@v0.2.35
         with:
           cuda: "13.0.2"
           method: "network"
@@ -102,6 +102,5 @@ jobs:
       - name: Headerless compile smoke test
         shell: bash -el {0}
         run: |
-          printf '#include <cstdint>\ntypedef int CUresult;\n#include "cudawrappers/cudawrappers_constants.hpp"\nint main() { return CU_DEVICE_ATTRIBUTE_CAN_MAP_HOST_MEMORY == 19 ? 0 : 1; }\n' > /tmp/hl_smoke.cpp
-          g++ -std=c++17 -I include /tmp/hl_smoke.cpp -o /tmp/hl_smoke
+          g++ -std=c++17 -I include tools/headerless_smoke.cpp -o /tmp/hl_smoke
           /tmp/hl_smoke

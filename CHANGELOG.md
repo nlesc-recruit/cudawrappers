@@ -9,11 +9,7 @@ project adheres to [Semantic Versioning](http://semver.org/).
 
 - The CUDA driver API constants for the headerless build path are generated from
   `cuda.h` by `tools/gen_cudawrappers_constants.py` into
-  `cudawrappers_constants.hpp` instead of hand-mirrored in `cu.hpp`. The hand
-  mirrors had drifted: 48 of 195 values were wrong, including swapped
-  `CU_JIT_TARGET`/`CU_JIT_TARGET_FROM_CUCONTEXT`, swapped
-  `CU_MEM_ATTACH_HOST`/`CU_MEM_ATTACH_SINGLE`, and 28 `CUdevice_attribute`
-  values that did not match the backend's CUDA-to-HIP translation table. CI
+  `cudawrappers_constants.hpp` instead of hand-mirrored in `cu.hpp`.  CI
   regenerates the header and fails on drift.
 
 ### Fixed

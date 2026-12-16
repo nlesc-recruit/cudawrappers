@@ -60,7 +60,7 @@ typedef const CUdevResource* CUdevResourceDesc;
 #include <hip/hip_runtime.h>
 #endif
 
-// CUDA driver API constants, generated from cuda.h (drift-checked in CI).
+// CUDA driver API constants, generated from cuda.h
 #include "cudawrappers/cudawrappers_constants.hpp"
 
 struct CUuuid {
