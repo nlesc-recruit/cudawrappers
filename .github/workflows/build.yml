@@ -76,3 +76,26 @@ jobs:
           cmake -DCUDAWRAPPERS_BUILD_TESTING=True -DCUDAWRAPPERS_COMPONENTS='cu;cufft;nvrtc' -DCUDAWRAPPERS_BACKEND=HIP -DGPU_TARGETS=gfx1101 -S . -B build -DCMAKE_INSTALL_PREFIX=install
           cmake --build build -j
           cmake --install build
+
+  constants-drift:
+    name: generated constants are up to date
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v3
+      - name: Install CUDA
+        uses: Jimver/cuda-toolkit@v0.2.35
+        with:
+          cuda: "13.0.2"
+          method: "network"
+          sub-packages: '["runtime"]'
+          linux-local-args: '["--toolkit"]'
+      - name: Regenerate and diff constants header
+        shell: bash -el {0}
+        run: |
+          python3 tools/gen_cudawrappers_constants.py --check "$CUDA_BIN_DIR/../include/cuda.h"
+      - name: Headerless compile smoke test
+        shell: bash -el {0}
+        run: |
+          printf '#include <cstdint>\ntypedef int CUresult;\n#include "cudawrappers/cudawrappers_constants.hpp"\nint main() { return CU_DEVICE_ATTRIBUTE_CAN_MAP_HOST_MEMORY == 19 ? 0 : 1; }\n' > /tmp/hl_smoke.cpp
+          g++ -std=c++17 -I include /tmp/hl_smoke.cpp -o /tmp/hl_smoke
+          /tmp/hl_smoke
