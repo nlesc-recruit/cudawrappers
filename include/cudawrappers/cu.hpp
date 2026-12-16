@@ -99,34 +99,10 @@ struct CUmemPoolPtrExportData;
 
 // --- Shared type definitions (used by both HIP and non-HIP builds) ---
 
-
-
-
-
-
-
-
-
-
-
-
-
 // cuda.h declares CUexecAffinityParam as a struct/union; only a pointer to it
 // is ever passed through the wrappers, so an opaque declaration suffices for
 // headerless (non-HIP, no-<cuda.h>) builds.
 typedef union CUexecAffinityParam_v1 CUexecAffinityParam;
-
-
-
-
-
-
-
-
-
-
-
-
 
 struct CUmemLocation {
   int type;
@@ -147,7 +123,6 @@ struct CUmemAllocationProp {
 struct CUdevResource {
   char _opaque[128];
 };
-
 
 struct CUDA_MEMCPY3D {
   unsigned int srcXInBytes;
@@ -214,8 +189,6 @@ struct CUDA_ARRAY3D_DESCRIPTOR {
   unsigned int NumChannels;
   unsigned int Flags;
 };
-
-
 
 #endif  // __has_include(<cuda.h>) && !defined(__HIP__)
 
