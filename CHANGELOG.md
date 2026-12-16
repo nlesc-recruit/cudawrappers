@@ -5,6 +5,11 @@ project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Refactor CUDA and HIP backend loading to use `constexpr` symbol tables, a
+  typed `dlsym` helper, and brace initialization.
+
 ### Fixed
 
 - Restore freeing of `cu::DeviceMemory` owned by the allocating constructor.
