@@ -460,7 +460,7 @@ inline Backend& getBackend() {
 namespace cudawrappers::detail {
 
 class CuBackendLoader {
-private:
+ private:
   friend auto ::loadCudaBackend() -> Backend;
   friend auto ::loadHipBackend() -> Backend;
 
