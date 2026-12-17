@@ -24,7 +24,8 @@ TEST_CASE("nvrtc loads from an absolute path when CUDA_HOME is set",
   // Trigger the lazy loader. With CUDA_HOME set, libnvrtc must come from an
   // absolute path so dlpi_name carries a slash and libtcc's
   // findNVRTCincludePath can walk up to include/cuda.h.
-  const nvrtc::detail::RtcApi &api = nvrtc::detail::RtcApi::get(false);
+  const nvrtc::detail::RtcApi &api =
+      nvrtc::detail::RtcApi::get(nvrtc::Backend::Cuda);
   Dl_info info{};
   REQUIRE(api.createProgram != nullptr);
   REQUIRE(dladdr(reinterpret_cast<void *>(api.createProgram), &info) != 0);
@@ -40,11 +41,18 @@ TEST_CASE("nvrtc::detail candidate lookup prefers CUDA_HOME", "[loader]") {
   ::unsetenv("CUDA_PATH");
 
   const auto candidates =
-      nvrtc::detail::cudaRuntimeLibCandidates({"libnvrtc.so.13"});
+      nvrtc::detail::cudaRuntimeLibCandidates({"libnvrtc.so"});
   REQUIRE(candidates.size() >= 3);
-  CHECK(candidates[0] == "/opt/fake-cuda/lib64/libnvrtc.so.13");
-  CHECK(candidates[1] == "/opt/fake-cuda/lib/libnvrtc.so.13");
-  CHECK(candidates[2] == "libnvrtc.so.13");
+  CHECK(candidates[0] == "/opt/fake-cuda/lib64/libnvrtc.so");
+  CHECK(candidates[1] == "/opt/fake-cuda/lib/libnvrtc.so");
+  CHECK(candidates[2] == "libnvrtc.so");
+
+#if defined(CUDA_VERSION)
+  // The loader adds a candidate for the compile-time CUDA major version so
+  // future CUDA releases load without code changes.
+  CHECK(nvrtc::detail::cudaMajorVersionSuffix() ==
+        "." + std::to_string(CUDA_VERSION / 1000));
+#endif
 
   if (oldHome) {
     ::setenv("CUDA_HOME", oldHome, 1);

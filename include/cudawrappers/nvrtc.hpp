@@ -30,6 +30,10 @@
 #include <cudawrappers/cu.hpp>
 
 namespace nvrtc {
+
+// Which runtime compiler library backs the wrappers.
+enum class Backend { Cuda, Hip };
+
 namespace detail {
 
 inline std::vector<std::string> tokenize(const std::string &input,
@@ -94,11 +98,25 @@ inline std::vector<std::string> cudaRuntimeLibCandidates(
   return candidates;
 }
 
+// Soname version suffix for the CUDA major version this header was compiled
+// against (CUDA 13.x -> ".13"), so new CUDA majors load automatically.
+// Empty when CUDA_VERSION is unavailable (HIP builds without cuda.h).
+inline std::string cudaMajorVersionSuffix() {
+#if defined(CUDA_VERSION)
+  return "." + std::to_string(CUDA_VERSION / 1000);
+#else
+  return {};
+#endif
+}
+
 // Load the NVRTC builtins library, required by libnvrtc on some systems.
 inline void loadNvrtcBuiltins() {
-  const auto candidates = cudaRuntimeLibCandidates({"libnvrtc-builtins.so",
-                                                    "libnvrtc-builtins.so.13",
-                                                    "libnvrtc-builtins.so.12"});
+  std::vector<std::string> names{"libnvrtc-builtins.so"};
+  const std::string major = cudaMajorVersionSuffix();
+  if (!major.empty()) names.push_back("libnvrtc-builtins.so" + major);
+  names.insert(names.end(),
+               {"libnvrtc-builtins.so.13", "libnvrtc-builtins.so.12"});
+  const auto candidates = cudaRuntimeLibCandidates(names);
   if (std::any_of(candidates.begin(), candidates.end(), [](const auto &name) {
         return dlopen(name.c_str(), RTLD_LAZY) != nullptr;
       })) {
@@ -112,7 +130,7 @@ inline void loadNvrtcBuiltins() {
 // pointers serves both backends.
 struct RtcApi {
   void *lib{nullptr};
-  bool isHip{false};
+  Backend backend{Backend::Cuda};
 
   int (*createProgram)(void **, const char *, const char *, int,
                        const char *const *, const char *const *){nullptr};
@@ -131,7 +149,7 @@ struct RtcApi {
   int (*getNumSupportedArchs)(int *){nullptr};
   int (*getSupportedArchs)(int *){nullptr};
 
-  static const RtcApi &get(bool isHip);
+  static const RtcApi &get(Backend backend);
 };
 
 template <typename T>
@@ -142,14 +160,14 @@ T dlsymOrThrow(void *lib, const char *name) {
   return reinterpret_cast<T>(sym);
 }
 
-inline const RtcApi &RtcApi::get(bool isHip) {
+inline const RtcApi &RtcApi::get(Backend backend) {
   struct Instance {
     RtcApi api;
-    explicit Instance(bool hip) : api(make(hip)) {}
-    static RtcApi make(bool hip) {
+    explicit Instance(Backend backend) : api(make(backend)) {}
+    static RtcApi make(Backend backend) {
       RtcApi api{};
-      api.isHip = hip;
-      if (hip) {
+      api.backend = backend;
+      if (backend == Backend::Hip) {
         for (const char *name : {"libhiprtc.so", "libhiprtc.so.7",
                                  "libhiprtc.so.6", "libhiprtc.so.5"}) {
           api.lib = dlopen(name, RTLD_LAZY | RTLD_GLOBAL);
@@ -191,9 +209,12 @@ inline const RtcApi &RtcApi::get(bool isHip) {
                 dlsym(api.lib, "hiprtcGetSupportedArchs"));
       } else {
         loadNvrtcBuiltins();
-        for (const std::string &name :
-             cudaRuntimeLibCandidates({"libnvrtc.so", "libnvrtc.so.13",
-                                       "libnvrtc.so.12", "libnvrtc.so.11"})) {
+        std::vector<std::string> names{"libnvrtc.so"};
+        const std::string major = cudaMajorVersionSuffix();
+        if (!major.empty()) names.push_back("libnvrtc.so" + major);
+        names.insert(names.end(),
+                     {"libnvrtc.so.13", "libnvrtc.so.12", "libnvrtc.so.11"});
+        for (const std::string &name : cudaRuntimeLibCandidates(names)) {
           api.lib = dlopen(name.c_str(), RTLD_LAZY | RTLD_GLOBAL);
           if (api.lib) break;
         }
@@ -236,11 +257,11 @@ inline const RtcApi &RtcApi::get(bool isHip) {
     }
   };
   // Lazily initialized, one instance per backend.
-  if (isHip) {
-    static RtcApi api = Instance::make(true);
+  if (backend == Backend::Hip) {
+    static RtcApi api = Instance::make(Backend::Hip);
     return api;
   }
-  static RtcApi api = Instance::make(false);
+  static RtcApi api = Instance::make(Backend::Cuda);
   return api;
 }
 }  // namespace detail
@@ -249,12 +270,12 @@ inline const RtcApi &RtcApi::get(bool isHip) {
 namespace nvrtc {
 class Error : public std::exception {
  public:
-  explicit Error(int result, bool isHip = false)
-      : _result(result), _isHip(isHip) {}
+  explicit Error(int result, Backend backend = Backend::Cuda)
+      : _result(result), _backend(backend) {}
 
   const char *what() const noexcept {
     try {
-      const detail::RtcApi &api = detail::RtcApi::get(_isHip);
+      const detail::RtcApi &api = detail::RtcApi::get(_backend);
       if (api.getErrorString) return api.getErrorString(_result);
     } catch (...) {
     }
@@ -265,11 +286,11 @@ class Error : public std::exception {
 
  private:
   int _result;
-  bool _isHip;
+  Backend _backend;
 };
 
-inline void checkNvrtcCall(int result, bool isHip) {
-  if (result != 0) throw Error(result, isHip);
+inline void checkNvrtcCall(int result, Backend backend) {
+  if (result != 0) throw Error(result, backend);
 }
 
 inline std::vector<std::string> cudaIncludePaths() {
@@ -347,7 +368,7 @@ class Program {
     // "--offload-arch=gfx1201"); NVRTC has no such option (it uses
     // "-arch=sm_..."), so its presence marks a HIP compilation. When no
     // option gives an indication, fall back to the compile-time default.
-    ensureCreated(defaultIsHip() || hasOffloadArch(options));
+    ensureCreated(hasOffloadArch(options) ? Backend::Hip : defaultBackend());
     std::vector<const char *> c_options;
     std::transform(options.begin(), options.end(),
                    std::back_inserter(c_options),
@@ -355,7 +376,7 @@ class Program {
     checkNvrtcCall(
         _api->compileProgram(program, static_cast<int>(c_options.size()),
                              c_options.data()),
-        _api->isHip);
+        _api->backend);
   }
 
   // PTX (CUDA) or code object (HIP), depending on the selected backend.
@@ -364,9 +385,9 @@ class Program {
     size_t size{};
     std::string ptx;
 
-    checkNvrtcCall(_api->getCodeSize(program, &size), _api->isHip);
+    checkNvrtcCall(_api->getCodeSize(program, &size), _api->backend);
     ptx.resize(size);
-    checkNvrtcCall(_api->getCode(program, ptx.data()), _api->isHip);
+    checkNvrtcCall(_api->getCode(program, ptx.data()), _api->backend);
     return ptx;
   }
 
@@ -375,9 +396,9 @@ class Program {
     size_t size{};
     std::vector<char> cubin;
 
-    checkNvrtcCall(_api->getBinarySize(program, &size), _api->isHip);
+    checkNvrtcCall(_api->getBinarySize(program, &size), _api->backend);
     cubin.resize(size);
-    checkNvrtcCall(_api->getBinary(program, cubin.data()), _api->isHip);
+    checkNvrtcCall(_api->getBinary(program, cubin.data()), _api->backend);
     return cubin;
   }
 
@@ -386,22 +407,23 @@ class Program {
     size_t size{};
     std::string log;
 
-    checkNvrtcCall(_api->getLogSize(program, &size), _api->isHip);
+    checkNvrtcCall(_api->getLogSize(program, &size), _api->backend);
     log.resize(size);
-    checkNvrtcCall(_api->getLog(program, log.data()), _api->isHip);
+    checkNvrtcCall(_api->getLog(program, log.data()), _api->backend);
     return log;
   }
 
   void addNameExpression(const std::string &name) {
     ensureCreated();
-    checkNvrtcCall(_api->addNameExpression(program, name.c_str()), _api->isHip);
+    checkNvrtcCall(_api->addNameExpression(program, name.c_str()),
+                   _api->backend);
   }
 
   const char *getLoweredName(const std::string &name) {
     ensureCreated();
     const char *lowered_name;
     checkNvrtcCall(_api->getLoweredName(program, name.c_str(), &lowered_name),
-                   _api->isHip);
+                   _api->backend);
     return lowered_name;
   }
 
@@ -413,11 +435,11 @@ class Program {
                        });
   }
 
-  static bool defaultIsHip() {
+  static Backend defaultBackend() {
 #if defined(__HIP__)
-    return true;
+    return Backend::Hip;
 #else
-    return false;
+    return Backend::Cuda;
 #endif
   }
 
@@ -425,9 +447,9 @@ class Program {
   // created by the same library that later compiles and queries it, and the
   // library is only known once the compile options (or the compile-time
   // default) have been seen.
-  void ensureCreated(bool isHip = defaultIsHip()) {
+  void ensureCreated(Backend backend = defaultBackend()) {
     if (_api) return;
-    _api = &detail::RtcApi::get(isHip);
+    _api = &detail::RtcApi::get(backend);
     std::vector<const char *> c_headers;
     std::transform(_headers.begin(), _headers.end(),
                    std::back_inserter(c_headers),
@@ -442,7 +464,7 @@ class Program {
     checkNvrtcCall(_api->createProgram(&program, _src.c_str(), _name.c_str(),
                                        static_cast<int>(c_headers.size()),
                                        c_headers.data(), c_includeNames.data()),
-                   _api->isHip);
+                   _api->backend);
   }
 
   const detail::RtcApi *_api{nullptr};
@@ -455,26 +477,26 @@ class Program {
 
 inline std::pair<int, int> version() {
 #if defined(__HIP__)
-  const detail::RtcApi &api = detail::RtcApi::get(true);
+  const detail::RtcApi &api = detail::RtcApi::get(Backend::Hip);
 #else
-  const detail::RtcApi &api = detail::RtcApi::get(false);
+  const detail::RtcApi &api = detail::RtcApi::get(Backend::Cuda);
 #endif
   int major{}, minor{};
-  if (api.version) checkNvrtcCall(api.version(&major, &minor), api.isHip);
+  if (api.version) checkNvrtcCall(api.version(&major, &minor), api.backend);
   return {major, minor};
 }
 
 inline std::vector<int> getSupportedArchs() {
 #if defined(__HIP__)
-  const detail::RtcApi &api = detail::RtcApi::get(true);
+  const detail::RtcApi &api = detail::RtcApi::get(Backend::Hip);
 #else
-  const detail::RtcApi &api = detail::RtcApi::get(false);
+  const detail::RtcApi &api = detail::RtcApi::get(Backend::Cuda);
 #endif
   if (!api.getNumSupportedArchs || !api.getSupportedArchs) return {};
   int count{};
-  checkNvrtcCall(api.getNumSupportedArchs(&count), api.isHip);
+  checkNvrtcCall(api.getNumSupportedArchs(&count), api.backend);
   std::vector<int> archs(count);
-  checkNvrtcCall(api.getSupportedArchs(archs.data()), api.isHip);
+  checkNvrtcCall(api.getSupportedArchs(archs.data()), api.backend);
   return archs;
 }
 
