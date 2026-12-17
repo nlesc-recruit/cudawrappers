@@ -4,9 +4,10 @@
 #include <dlfcn.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdio>
-#include <cstring>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -456,38 +457,85 @@ inline Backend& getBackend() {
   return empty;
 }
 
+namespace cudawrappers::detail {
+
+class CuBackendLoader {
+ private:
+  friend auto ::loadCudaBackend() -> Backend;
+  friend auto ::loadHipBackend() -> Backend;
+
+  template <typename Fn>
+  static Fn loadSymbol(void* lib, const char* name) {
+    static_assert(
+        std::is_pointer_v<Fn> && std::is_function_v<std::remove_pointer_t<Fn>>,
+        "loadSymbol requires a function pointer type");
+    return reinterpret_cast<Fn>(dlsym(lib, name));
+  }
+
+  template <typename Fn>
+  static void bindSymbol(void* lib, Fn& fn, const char* name) {
+    fn = loadSymbol<Fn>(lib, name);
+  }
+
+  struct BackendSymbol {
+    const char* name;
+    void (*bind)(Backend&, const char*);
+  };
+
+  // Use one table entry type without losing each member's signature.
+  template <auto Member>
+  static constexpr BackendSymbol symbol(const char* name) {
+    return {name, [](Backend& backend, const char* symbolName) {
+              bindSymbol(backend.lib, backend.*Member, symbolName);
+            }};
+  }
+
+  static Backend loadCuda();
+  static int cudaMemcpy2DAsyncWrapper(void* dst, size_t dpitch, const void* src,
+                                      size_t spitch, size_t width,
+                                      size_t height, int kind, void* stream);
+  static int cuEventRecordWrapper(void* stream, void* event);
+  static int cuStreamWaitEventWrapper(void* stream, void* event);
+
+  static Backend loadHip();
+  static int cudaToHipDeviceAttribute(int cudaAttr);
+  static int hipEventRecordWrapper(void* stream, void* event);
+  static int hipStreamWaitEventWrapper(void* stream, void* event);
+  static int hipLaunchCooperativeKernelWrapper(
+      void* f, unsigned int gridDimX, unsigned int gridDimY,
+      unsigned int gridDimZ, unsigned int blockDimX, unsigned int blockDimY,
+      unsigned int blockDimZ, unsigned int sharedMemBytes, void* stream,
+      void** kernelParams, void** extra);
+};
+
 // --- CUDA backend (loaded entirely via dlsym, no CUDA headers needed) ---
 
 #if !defined(__HIP__) && __has_include(<cuda.h>)
 
-namespace {
-
-// Layout-compatible with CUDA_MEMCPY2D from cuda.h (must match exactly)
-struct CUDA_MEMCPY2D_compat {
-  size_t srcXInBytes;
-  size_t srcY;
-  int srcMemoryType;
-  const void* srcHost;
-  unsigned long long srcDevice;
-  void* srcArray;
-  size_t srcPitch;
-  size_t dstXInBytes;
-  size_t dstY;
-  int dstMemoryType;
-  void* dstHost;
-  unsigned long long dstDevice;
-  void* dstArray;
-  size_t dstPitch;
-  size_t WidthInBytes;
-  size_t Height;
-};
-
-inline int cudaMemcpy2DAsyncWrapper(void* dst, size_t dpitch, const void* src,
-                                    size_t spitch, size_t width, size_t height,
-                                    int kind, void* stream) {
+inline int CuBackendLoader::cudaMemcpy2DAsyncWrapper(
+    void* dst, size_t dpitch, const void* src, size_t spitch, size_t width,
+    size_t height, int kind, void* stream) {
   Backend& b = getFlavorBackend(true);
   if (!b.lib) return 1;
-  CUDA_MEMCPY2D_compat copyParams = {};
+  // Layout-compatible with CUDA_MEMCPY2D from cuda.h (must match exactly).
+  struct CUDA_MEMCPY2D_compat {
+    size_t srcXInBytes;
+    size_t srcY;
+    int srcMemoryType;
+    const void* srcHost;
+    unsigned long long srcDevice;
+    void* srcArray;
+    size_t srcPitch;
+    size_t dstXInBytes;
+    size_t dstY;
+    int dstMemoryType;
+    void* dstHost;
+    unsigned long long dstDevice;
+    void* dstArray;
+    size_t dstPitch;
+    size_t WidthInBytes;
+    size_t Height;
+  } copyParams{};
   copyParams.WidthInBytes = width;
   copyParams.Height = height;
   copyParams.srcPitch = spitch;
@@ -504,34 +552,32 @@ inline int cudaMemcpy2DAsyncWrapper(void* dst, size_t dpitch, const void* src,
     copyParams.dstHost = dst;
   }
   using Fn = CUresult_b (*)(const void*, void*);
-  static Fn fn = reinterpret_cast<Fn>(dlsym(b.lib, "cuMemcpy2DAsync_v2"));
+  static Fn fn = loadSymbol<Fn>(b.lib, "cuMemcpy2DAsync_v2");
   if (!fn) return 1;
   return fn(&copyParams, stream);
 }
 
-inline int cuEventRecordWrapper(void* stream, void* event) {
+inline int CuBackendLoader::cuEventRecordWrapper(void* stream, void* event) {
   Backend& b = getFlavorBackend(true);
   if (!b.lib) return 1;
   using Fn = CUresult_b (*)(void*, void*);
-  static Fn fn = reinterpret_cast<Fn>(dlsym(b.lib, "cuEventRecord"));
+  static Fn fn = loadSymbol<Fn>(b.lib, "cuEventRecord");
   if (!fn) return 1;
   return fn(event, stream);
 }
 
-inline int cuStreamWaitEventWrapper(void* stream, void* event) {
+inline int CuBackendLoader::cuStreamWaitEventWrapper(void* stream,
+                                                     void* event) {
   Backend& b = getFlavorBackend(true);
   if (!b.lib) return 1;
   using Fn = CUresult_b (*)(void*, void*, unsigned int);
-  static Fn fn = reinterpret_cast<Fn>(dlsym(b.lib, "cuStreamWaitEvent"));
+  static Fn fn = loadSymbol<Fn>(b.lib, "cuStreamWaitEvent");
   if (!fn) return 1;
   return fn(stream, event, 0);
 }
 
-}  // anonymous namespace
-
-inline Backend loadCudaBackend() {
+inline Backend CuBackendLoader::loadCuda() {
   Backend b{};
-  memset(&b, 0, sizeof(b));
 
   b.lib = dlopen("libcuda.so.1", RTLD_LAZY | RTLD_GLOBAL);
   if (!b.lib) {
@@ -541,250 +587,263 @@ inline Backend loadCudaBackend() {
     return b;
   }
 
-#define LOAD(name, cuda_name) \
-  b.name = reinterpret_cast<decltype(Backend::name)>(dlsym(b.lib, cuda_name))
+  static constexpr auto symbols = std::array{
+      symbol<&Backend::init>("cuInit"),
+      symbol<&Backend::driverGetVersion>("cuDriverGetVersion"),
+      symbol<&Backend::getErrorString>("cuGetErrorString"),
+      symbol<&Backend::getErrorName>("cuGetErrorName"),
+      symbol<&Backend::deviceGetCount>("cuDeviceGetCount"),
+      symbol<&Backend::deviceGet>("cuDeviceGet"),
+      symbol<&Backend::deviceGetAttribute>("cuDeviceGetAttribute"),
+      symbol<&Backend::deviceGetName>("cuDeviceGetName"),
+      symbol<&Backend::deviceGetUuid>("cuDeviceGetUuid"),
+      symbol<&Backend::deviceGetPCIBusId>("cuDeviceGetPCIBusId"),
+      symbol<&Backend::deviceGetByPCIBusId>("cuDeviceGetByPCIBusId"),
+      symbol<&Backend::deviceTotalMem>("cuDeviceTotalMem_v2"),
+      symbol<&Backend::deviceGetDefaultMemPool>("cuDeviceGetDefaultMemPool"),
+      symbol<&Backend::deviceGetMemPool>("cuDeviceGetMemPool"),
+      symbol<&Backend::deviceSetMemPool>("cuDeviceSetMemPool"),
+      symbol<&Backend::deviceGetLuid>("cuDeviceGetLuid"),
+      symbol<&Backend::deviceGetP2PAttribute>("cuDeviceGetP2PAttribute"),
+      symbol<&Backend::deviceGetHostAtomicCapabilities>(
+          "cuDeviceGetHostAtomicCapabilities"),
+      symbol<&Backend::deviceGetP2PAtomicCapabilities>(
+          "cuDeviceGetP2PAtomicCapabilities"),
+      symbol<&Backend::deviceRegisterAsyncNotification>(
+          "cuDeviceRegisterAsyncNotification"),
+      symbol<&Backend::deviceUnregisterAsyncNotification>(
+          "cuDeviceUnregisterAsyncNotification"),
+      symbol<&Backend::deviceCanAccessPeer>("cuDeviceCanAccessPeer"),
+      symbol<&Backend::deviceGetTexture1DLinearMaxWidth>(
+          "cuDeviceGetTexture1DLinearMaxWidth"),
+      symbol<&Backend::deviceGraphMemTrim>("cuDeviceGraphMemTrim"),
+      symbol<&Backend::deviceGetGraphMemAttribute>(
+          "cuDeviceGetGraphMemAttribute"),
+      symbol<&Backend::deviceSetGraphMemAttribute>(
+          "cuDeviceSetGraphMemAttribute"),
+      symbol<&Backend::deviceGetExecAffinitySupport>(
+          "cuDeviceGetExecAffinitySupport"),
+      symbol<&Backend::deviceGetDevResource>("cuDeviceGetDevResource"),
 
-  LOAD(init, "cuInit");
-  LOAD(driverGetVersion, "cuDriverGetVersion");
-  LOAD(getErrorString, "cuGetErrorString");
-  LOAD(getErrorName, "cuGetErrorName");
-  LOAD(deviceGetCount, "cuDeviceGetCount");
-  LOAD(deviceGet, "cuDeviceGet");
-  LOAD(deviceGetAttribute, "cuDeviceGetAttribute");
-  LOAD(deviceGetName, "cuDeviceGetName");
-  LOAD(deviceGetUuid, "cuDeviceGetUuid");
-  LOAD(deviceGetPCIBusId, "cuDeviceGetPCIBusId");
-  LOAD(deviceGetByPCIBusId, "cuDeviceGetByPCIBusId");
-  LOAD(deviceTotalMem, "cuDeviceTotalMem_v2");
-  LOAD(deviceGetDefaultMemPool, "cuDeviceGetDefaultMemPool");
-  LOAD(deviceGetMemPool, "cuDeviceGetMemPool");
-  LOAD(deviceSetMemPool, "cuDeviceSetMemPool");
-  LOAD(deviceGetLuid, "cuDeviceGetLuid");
-  LOAD(deviceGetP2PAttribute, "cuDeviceGetP2PAttribute");
-  LOAD(deviceGetHostAtomicCapabilities, "cuDeviceGetHostAtomicCapabilities");
-  LOAD(deviceGetP2PAtomicCapabilities, "cuDeviceGetP2PAtomicCapabilities");
-  LOAD(deviceRegisterAsyncNotification, "cuDeviceRegisterAsyncNotification");
-  LOAD(deviceUnregisterAsyncNotification,
-       "cuDeviceUnregisterAsyncNotification");
-  LOAD(deviceCanAccessPeer, "cuDeviceCanAccessPeer");
-  LOAD(deviceGetTexture1DLinearMaxWidth, "cuDeviceGetTexture1DLinearMaxWidth");
-  LOAD(deviceGraphMemTrim, "cuDeviceGraphMemTrim");
-  LOAD(deviceGetGraphMemAttribute, "cuDeviceGetGraphMemAttribute");
-  LOAD(deviceSetGraphMemAttribute, "cuDeviceSetGraphMemAttribute");
-  LOAD(deviceGetExecAffinitySupport, "cuDeviceGetExecAffinitySupport");
-  LOAD(deviceGetDevResource, "cuDeviceGetDevResource");
+      symbol<&Backend::ctxCreate>("cuCtxCreate_v2"),
+      symbol<&Backend::ctxDestroy>("cuCtxDestroy"),
+      symbol<&Backend::ctxGetApiVersion>("cuCtxGetApiVersion"),
+      symbol<&Backend::ctxGetCacheConfig>("cuCtxGetCacheConfig"),
+      symbol<&Backend::ctxSetCacheConfig>("cuCtxSetCacheConfig"),
+      symbol<&Backend::ctxGetCurrent>("cuCtxGetCurrent"),
+      symbol<&Backend::ctxSetCurrent>("cuCtxSetCurrent"),
+      symbol<&Backend::ctxPopCurrent>("cuCtxPopCurrent"),
+      symbol<&Backend::ctxPushCurrent>("cuCtxPushCurrent"),
+      symbol<&Backend::ctxEnablePeerAccess>("cuCtxEnablePeerAccess"),
+      symbol<&Backend::ctxDisablePeerAccess>("cuCtxDisablePeerAccess"),
+      symbol<&Backend::ctxGetDevice>("cuCtxGetDevice"),
+      symbol<&Backend::ctxGetFlags>("cuCtxGetFlags"),
+      symbol<&Backend::ctxSetFlags>("cuCtxSetFlags"),
+      symbol<&Backend::ctxGetExecAffinity>("cuCtxGetExecAffinity"),
+      symbol<&Backend::ctxGetId>("cuCtxGetId"),
+      symbol<&Backend::ctxResetPersistingL2Cache>(
+          "cuCtxResetPersistingL2Cache"),
+      symbol<&Backend::ctxRecordEvent>("cuCtxRecordEvent"),
+      symbol<&Backend::ctxWaitEvent>("cuCtxWaitEvent"),
+      symbol<&Backend::ctxGetSharedMemConfig>("cuCtxGetSharedMemConfig"),
+      symbol<&Backend::ctxSetSharedMemConfig>("cuCtxSetSharedMemConfig"),
+      symbol<&Backend::devicePrimaryCtxRetain>("cuDevicePrimaryCtxRetain"),
+      symbol<&Backend::devicePrimaryCtxRelease>("cuDevicePrimaryCtxRelease"),
+      symbol<&Backend::devicePrimaryCtxReset>("cuDevicePrimaryCtxReset"),
+      symbol<&Backend::devicePrimaryCtxGetState>("cuDevicePrimaryCtxGetState"),
+      symbol<&Backend::devicePrimaryCtxSetFlags>("cuDevicePrimaryCtxSetFlags"),
+      symbol<&Backend::streamAttachMemAsync>("cuStreamAttachMemAsync"),
+      symbol<&Backend::streamWaitValue32>("cuStreamWaitValue32_v2"),
+      symbol<&Backend::streamWriteValue32>("cuStreamWriteValue32_v2"),
+      symbol<&Backend::streamWaitValue64>("cuStreamWaitValue64_v2"),
+      symbol<&Backend::streamWriteValue64>("cuStreamWriteValue64_v2"),
+      symbol<&Backend::streamBatchMemOp>("cuStreamBatchMemOp_v2"),
+      symbol<&Backend::streamGetDevice>("cuStreamGetDevice"),
+      symbol<&Backend::streamGetId>("cuStreamGetId"),
+      symbol<&Backend::streamGetCtx>("cuStreamGetCtx"),
+      symbol<&Backend::memPoolTrimTo>("cuMemPoolTrimTo"),
+      symbol<&Backend::memPoolGetAccess>("cuMemPoolGetAccess"),
+      symbol<&Backend::memPoolSetAccess>("cuMemPoolSetAccess"),
+      symbol<&Backend::ctxGetLimit>("cuCtxGetLimit"),
+      symbol<&Backend::ctxSetLimit>("cuCtxSetLimit"),
+      symbol<&Backend::ctxSynchronize>("cuCtxSynchronize"),
+      symbol<&Backend::ctxGetDevResource>("cuCtxGetDevResource"),
+      symbol<&Backend::ctxFromGreenCtx>("cuCtxFromGreenCtx"),
 
-  b.ctxCreate = reinterpret_cast<decltype(Backend::ctxCreate)>(
-      dlsym(b.lib, "cuCtxCreate_v2"));
-  if (!b.ctxCreate) {
-    b.ctxCreate = reinterpret_cast<decltype(Backend::ctxCreate)>(
-        dlsym(b.lib, "cuCtxCreate"));
+      symbol<&Backend::memAlloc>("cuMemAlloc_v2"),
+      symbol<&Backend::memAllocManaged>("cuMemAllocManaged"),
+      symbol<&Backend::memAllocAsync>("cuMemAllocAsync"),
+      symbol<&Backend::memFree>("cuMemFree_v2"),
+      symbol<&Backend::memFreeAsync>("cuMemFreeAsync"),
+      symbol<&Backend::memHostAlloc>("cuMemHostAlloc"),
+      symbol<&Backend::memHostFree>("cuMemFreeHost"),
+      symbol<&Backend::memHostRegister>("cuMemHostRegister_v2"),
+      symbol<&Backend::memHostUnregister>("cuMemHostUnregister"),
+      symbol<&Backend::memHostGetDevicePointer>("cuMemHostGetDevicePointer_v2"),
+      symbol<&Backend::memGetInfo>("cuMemGetInfo_v2"),
+      symbol<&Backend::memPrefetchAsync>("cuMemPrefetchAsync"),
+      symbol<&Backend::memGetHandleForAddressRange>(
+          "cuMemGetHandleForAddressRange"),
+      symbol<&Backend::memAddressReserve>("cuMemAddressReserve"),
+      symbol<&Backend::memAddressFree>("cuMemAddressFree"),
+      symbol<&Backend::memCreate>("cuMemCreate"),
+      symbol<&Backend::memRelease>("cuMemRelease"),
+      symbol<&Backend::memMap>("cuMemMap"),
+      symbol<&Backend::memUnmap>("cuMemUnmap"),
+      symbol<&Backend::memSetAccess>("cuMemSetAccess"),
+      symbol<&Backend::memGetAccess>("cuMemGetAccess"),
+      symbol<&Backend::memGetAllocationGranularity>(
+          "cuMemGetAllocationGranularity"),
+      symbol<&Backend::memGetAllocationPropertiesFromHandle>(
+          "cuMemGetAllocationPropertiesFromHandle"),
+      symbol<&Backend::memRetainAllocationHandle>(
+          "cuMemRetainAllocationHandle"),
+      symbol<&Backend::memRangeGetAttribute>("cuMemRangeGetAttribute"),
+      symbol<&Backend::memRangeGetAttributes>("cuMemRangeGetAttributes"),
+      symbol<&Backend::memExportToShareableHandle>(
+          "cuMemExportToShareableHandle"),
+      symbol<&Backend::memImportFromShareableHandle>(
+          "cuMemImportFromShareableHandle"),
+
+      symbol<&Backend::memcpyHtoD>("cuMemcpyHtoD_v2"),
+      symbol<&Backend::memcpyDtoH>("cuMemcpyDtoH_v2"),
+      symbol<&Backend::memcpyAsync>("cuMemcpyAsync"),
+      symbol<&Backend::memcpyHtoDAsync>("cuMemcpyHtoDAsync_v2"),
+      symbol<&Backend::memcpyDtoHAsync>("cuMemcpyDtoHAsync_v2"),
+
+      symbol<&Backend::memsetD8>("cuMemsetD8_v2"),
+      symbol<&Backend::memsetD16>("cuMemsetD16_v2"),
+      symbol<&Backend::memsetD32>("cuMemsetD32_v2"),
+      symbol<&Backend::memsetD2D8>("cuMemsetD2D8_v2"),
+      symbol<&Backend::memsetD2D16>("cuMemsetD2D16_v2"),
+      symbol<&Backend::memsetD2D32>("cuMemsetD2D32_v2"),
+      symbol<&Backend::memsetD8Async>("cuMemsetD8Async"),
+      symbol<&Backend::memsetD16Async>("cuMemsetD16Async"),
+      symbol<&Backend::memsetD32Async>("cuMemsetD32Async"),
+      symbol<&Backend::memsetD2D8Async>("cuMemsetD2D8Async"),
+      symbol<&Backend::memsetD2D16Async>("cuMemsetD2D16Async"),
+      symbol<&Backend::memsetD2D32Async>("cuMemsetD2D32Async"),
+
+      symbol<&Backend::pointerSetAttribute>("cuPointerSetAttribute"),
+      symbol<&Backend::pointerGetAttribute>("cuPointerGetAttribute"),
+      symbol<&Backend::pointerGetAttributes>("cuPointerGetAttributes"),
+
+      symbol<&Backend::arrayCreate>("cuArrayCreate_v2"),
+      symbol<&Backend::array3DCreate>("cuArray3DCreate_v2"),
+      symbol<&Backend::arrayDestroy>("cuArrayDestroy"),
+
+      symbol<&Backend::streamCreate>("cuStreamCreate"),
+      symbol<&Backend::streamCreateWithPriority>("cuStreamCreateWithPriority"),
+      symbol<&Backend::streamDestroy>("cuStreamDestroy"),
+      symbol<&Backend::streamSynchronize>("cuStreamSynchronize"),
+      symbol<&Backend::streamQuery>("cuStreamQuery"),
+      symbol<&Backend::streamGetFlags>("cuStreamGetFlags"),
+      symbol<&Backend::streamGetPriority>("cuStreamGetPriority"),
+      symbol<&Backend::streamGetDevResource>("cuStreamGetDevResource"),
+      symbol<&Backend::streamGetGreenCtx>("cuStreamGetGreenCtx"),
+
+      symbol<&Backend::eventCreate>("cuEventCreate"),
+      symbol<&Backend::eventDestroy>("cuEventDestroy"),
+      symbol<&Backend::eventRecord>("cuEventRecord"),
+      symbol<&Backend::eventRecordWithFlags>("cuEventRecordWithFlags"),
+      symbol<&Backend::eventSynchronize>("cuEventSynchronize"),
+      symbol<&Backend::eventElapsedTime>("cuEventElapsedTime"),
+      symbol<&Backend::eventQuery>("cuEventQuery"),
+      symbol<&Backend::streamAddCallback>("cuStreamAddCallback"),
+      symbol<&Backend::streamLaunchHostFunc>("cuLaunchHostFunc"),
+
+      symbol<&Backend::moduleLoad>("cuModuleLoad"),
+      symbol<&Backend::moduleLoadData>("cuModuleLoadData"),
+      symbol<&Backend::moduleLoadDataEx>("cuModuleLoadDataEx"),
+      symbol<&Backend::moduleUnload>("cuModuleUnload"),
+      symbol<&Backend::moduleGetFunction>("cuModuleGetFunction"),
+      symbol<&Backend::moduleGetGlobal>("cuModuleGetGlobal_v2"),
+
+      symbol<&Backend::funcGetAttribute>("cuFuncGetAttribute"),
+      symbol<&Backend::funcSetAttribute>("cuFuncSetAttribute"),
+      symbol<&Backend::funcSetCacheConfig>("cuFuncSetCacheConfig"),
+      symbol<&Backend::funcSetSharedMemConfig>("cuFuncSetSharedMemConfig"),
+      symbol<&Backend::occupancyMaxActiveBlocksPerMultiprocessor>(
+          "cuOccupancyMaxActiveBlocksPerMultiprocessor"),
+      symbol<&Backend::occupancyMaxActiveBlocksPerMultiprocessorWithFlags>(
+          "cuOccupancyMaxActiveBlocksPerMultiprocessorWithFlags"),
+      symbol<&Backend::occupancyAvailableDynamicSMemPerBlock>(
+          "cuOccupancyAvailableDynamicSMemPerBlock"),
+
+      symbol<&Backend::graphCreate>("cuGraphCreate"),
+      symbol<&Backend::graphDestroy>("cuGraphDestroy"),
+      symbol<&Backend::graphInstantiate>("cuGraphInstantiateWithFlags"),
+      symbol<&Backend::graphLaunch>("cuGraphLaunch"),
+      symbol<&Backend::graphDestroyExec>("cuGraphExecDestroy"),
+      symbol<&Backend::graphDebugDotPrint>("cuGraphDebugDotPrint"),
+      symbol<&Backend::graphAddKernelNode>("cuGraphAddKernelNode"),
+      symbol<&Backend::graphAddHostNode>("cuGraphAddHostNode"),
+      symbol<&Backend::graphAddMemFreeNode>("cuGraphAddMemFreeNode"),
+      symbol<&Backend::graphAddMemAllocNode>("cuGraphAddMemAllocNode"),
+      symbol<&Backend::graphAddMemcpyNode>("cuGraphAddMemcpyNode"),
+
+      symbol<&Backend::launchKernel>("cuLaunchKernel"),
+      symbol<&Backend::launchCooperativeKernel>("cuLaunchCooperativeKernel"),
+
+      symbol<&Backend::getExportTable>("cuGetExportTable"),
+
+      symbol<&Backend::greenCtxCreate>("cuGreenCtxCreate"),
+      symbol<&Backend::greenCtxDestroy>("cuGreenCtxDestroy"),
+      symbol<&Backend::greenCtxGetDevResource>("cuGreenCtxGetDevResource"),
+      symbol<&Backend::greenCtxGetId>("cuGreenCtxGetId"),
+      symbol<&Backend::greenCtxStreamCreate>("cuGreenCtxStreamCreate"),
+      symbol<&Backend::greenCtxRecordEvent>("cuGreenCtxRecordEvent"),
+      symbol<&Backend::greenCtxWaitEvent>("cuGreenCtxWaitEvent"),
+
+      symbol<&Backend::devResourceGenerateDesc>("cuDevResourceGenerateDesc"),
+      symbol<&Backend::devSmResourceSplitByCount>(
+          "cuDevSmResourceSplitByCount"),
+
+      symbol<&Backend::streamBeginCapture>("cuStreamBeginCapture"),
+      symbol<&Backend::streamEndCapture>("cuStreamEndCapture"),
+      symbol<&Backend::streamIsCapturing>("cuStreamIsCapturing"),
+      symbol<&Backend::streamBeginCaptureToGraph>(
+          "cuStreamBeginCaptureToGraph"),
+      symbol<&Backend::streamUpdateCaptureDependencies>(
+          "cuStreamUpdateCaptureDependencies"),
+
+      symbol<&Backend::occupancyMaxPotentialBlockSize>(
+          "cuOccupancyMaxPotentialBlockSize"),
+
+      symbol<&Backend::memPoolCreate>("cuMemPoolCreate"),
+      symbol<&Backend::memPoolDestroy>("cuMemPoolDestroy"),
+      symbol<&Backend::memPoolSetAttribute>("cuMemPoolSetAttribute"),
+      symbol<&Backend::memPoolGetAttribute>("cuMemPoolGetAttribute"),
+      symbol<&Backend::memAllocFromPoolAsync>("cuMemAllocFromPoolAsync"),
+      symbol<&Backend::memPoolExportToShareableHandle>(
+          "cuMemPoolExportToShareableHandle"),
+      symbol<&Backend::memPoolImportFromShareableHandle>(
+          "cuMemPoolImportFromShareableHandle"),
+      symbol<&Backend::memPoolExportPointer>("cuMemPoolExportPointer"),
+      symbol<&Backend::memPoolImportPointer>("cuMemPoolImportPointer"),
+
+      symbol<&Backend::memAdvise>("cuMemAdvise"),
+      symbol<&Backend::deviceGetStreamPriorityRange>(
+          "cuCtxGetStreamPriorityRange"),
+  };
+  for (const auto& entry : symbols) {
+    entry.bind(b, entry.name);
   }
-  LOAD(ctxDestroy, "cuCtxDestroy");
-  LOAD(ctxGetApiVersion, "cuCtxGetApiVersion");
-  LOAD(ctxGetCacheConfig, "cuCtxGetCacheConfig");
-  LOAD(ctxSetCacheConfig, "cuCtxSetCacheConfig");
-  LOAD(ctxGetCurrent, "cuCtxGetCurrent");
-  LOAD(ctxSetCurrent, "cuCtxSetCurrent");
-  LOAD(ctxPopCurrent, "cuCtxPopCurrent");
-  LOAD(ctxPushCurrent, "cuCtxPushCurrent");
-  LOAD(ctxEnablePeerAccess, "cuCtxEnablePeerAccess");
-  LOAD(ctxDisablePeerAccess, "cuCtxDisablePeerAccess");
-  LOAD(ctxGetDevice, "cuCtxGetDevice");
-  LOAD(ctxGetFlags, "cuCtxGetFlags");
-  LOAD(ctxSetFlags, "cuCtxSetFlags");
-  LOAD(ctxGetExecAffinity, "cuCtxGetExecAffinity");
-  LOAD(ctxGetId, "cuCtxGetId");
-  LOAD(ctxResetPersistingL2Cache, "cuCtxResetPersistingL2Cache");
-  LOAD(ctxRecordEvent, "cuCtxRecordEvent");
-  LOAD(ctxWaitEvent, "cuCtxWaitEvent");
-  LOAD(ctxGetSharedMemConfig, "cuCtxGetSharedMemConfig");
-  LOAD(ctxSetSharedMemConfig, "cuCtxSetSharedMemConfig");
-  LOAD(devicePrimaryCtxRetain, "cuDevicePrimaryCtxRetain");
-  LOAD(devicePrimaryCtxRelease, "cuDevicePrimaryCtxRelease");
-  LOAD(devicePrimaryCtxReset, "cuDevicePrimaryCtxReset");
-  LOAD(devicePrimaryCtxGetState, "cuDevicePrimaryCtxGetState");
-  LOAD(devicePrimaryCtxSetFlags, "cuDevicePrimaryCtxSetFlags");
-  LOAD(devicePrimaryCtxRetain, "cuDevicePrimaryCtxRetain");
-  LOAD(devicePrimaryCtxRelease, "cuDevicePrimaryCtxRelease");
-  LOAD(devicePrimaryCtxReset, "cuDevicePrimaryCtxReset");
-  LOAD(devicePrimaryCtxGetState, "cuDevicePrimaryCtxGetState");
-  LOAD(devicePrimaryCtxSetFlags, "cuDevicePrimaryCtxSetFlags");
-  LOAD(streamAttachMemAsync, "cuStreamAttachMemAsync");
-  LOAD(streamWaitValue32, "cuStreamWaitValue32_v2");
-  LOAD(streamWriteValue32, "cuStreamWriteValue32_v2");
-  LOAD(streamWaitValue64, "cuStreamWaitValue64_v2");
-  LOAD(streamWriteValue64, "cuStreamWriteValue64_v2");
-  LOAD(streamBatchMemOp, "cuStreamBatchMemOp_v2");
-  LOAD(streamGetDevice, "cuStreamGetDevice");
-  LOAD(streamGetId, "cuStreamGetId");
-  LOAD(streamGetCtx, "cuStreamGetCtx");
-  LOAD(memPoolTrimTo, "cuMemPoolTrimTo");
-  LOAD(memPoolGetAccess, "cuMemPoolGetAccess");
-  LOAD(memPoolSetAccess, "cuMemPoolSetAccess");
-  LOAD(ctxGetLimit, "cuCtxGetLimit");
-  LOAD(ctxSetLimit, "cuCtxSetLimit");
-  LOAD(ctxSynchronize, "cuCtxSynchronize");
-  LOAD(ctxGetDevResource, "cuCtxGetDevResource");
-  LOAD(ctxFromGreenCtx, "cuCtxFromGreenCtx");
 
-  LOAD(memAlloc, "cuMemAlloc_v2");
-  LOAD(memAllocManaged, "cuMemAllocManaged");
-  LOAD(memAllocAsync, "cuMemAllocAsync");
-  LOAD(memFree, "cuMemFree_v2");
-  LOAD(memFreeAsync, "cuMemFreeAsync");
-  LOAD(memHostAlloc, "cuMemHostAlloc");
-  LOAD(memHostFree, "cuMemFreeHost");
-  LOAD(memHostRegister, "cuMemHostRegister_v2");
-  LOAD(memHostUnregister, "cuMemHostUnregister");
-  LOAD(memHostGetDevicePointer, "cuMemHostGetDevicePointer_v2");
-  LOAD(memGetInfo, "cuMemGetInfo_v2");
-  LOAD(memPrefetchAsync, "cuMemPrefetchAsync");
-  LOAD(memGetHandleForAddressRange, "cuMemGetHandleForAddressRange");
-  LOAD(memAddressReserve, "cuMemAddressReserve");
-  LOAD(memAddressFree, "cuMemAddressFree");
-  LOAD(memCreate, "cuMemCreate");
-  LOAD(memRelease, "cuMemRelease");
-  LOAD(memMap, "cuMemMap");
-  LOAD(memUnmap, "cuMemUnmap");
-  LOAD(memSetAccess, "cuMemSetAccess");
-  LOAD(memGetAccess, "cuMemGetAccess");
-  LOAD(memGetAllocationGranularity, "cuMemGetAllocationGranularity");
-  LOAD(memGetAllocationPropertiesFromHandle,
-       "cuMemGetAllocationPropertiesFromHandle");
-  LOAD(memRetainAllocationHandle, "cuMemRetainAllocationHandle");
-  LOAD(memRangeGetAttribute, "cuMemRangeGetAttribute");
-  LOAD(memRangeGetAttributes, "cuMemRangeGetAttributes");
-  LOAD(memExportToShareableHandle, "cuMemExportToShareableHandle");
-  LOAD(memImportFromShareableHandle, "cuMemImportFromShareableHandle");
-
-  LOAD(memcpyHtoD, "cuMemcpyHtoD_v2");
-  LOAD(memcpyDtoH, "cuMemcpyDtoH_v2");
-  LOAD(memcpyAsync, "cuMemcpyAsync");
-  LOAD(memcpyHtoDAsync, "cuMemcpyHtoDAsync_v2");
-  LOAD(memcpyDtoHAsync, "cuMemcpyDtoHAsync_v2");
+  if (!b.ctxCreate) {
+    bindSymbol(b.lib, b.ctxCreate, "cuCtxCreate");
+  }
   b.memcpy2DAsync = reinterpret_cast<decltype(Backend::memcpy2DAsync)>(
       cudaMemcpy2DAsyncWrapper);
-
-  LOAD(memsetD8, "cuMemsetD8_v2");
-  LOAD(memsetD16, "cuMemsetD16_v2");
-  LOAD(memsetD32, "cuMemsetD32_v2");
-  LOAD(memsetD2D8, "cuMemsetD2D8_v2");
-  LOAD(memsetD2D16, "cuMemsetD2D16_v2");
-  LOAD(memsetD2D32, "cuMemsetD2D32_v2");
-  LOAD(memsetD8Async, "cuMemsetD8Async");
-  LOAD(memsetD16Async, "cuMemsetD16Async");
-  LOAD(memsetD32Async, "cuMemsetD32Async");
-  LOAD(memsetD2D8Async, "cuMemsetD2D8Async");
-  LOAD(memsetD2D16Async, "cuMemsetD2D16Async");
-  LOAD(memsetD2D32Async, "cuMemsetD2D32Async");
-
-  LOAD(pointerSetAttribute, "cuPointerSetAttribute");
-  LOAD(pointerGetAttribute, "cuPointerGetAttribute");
-  LOAD(pointerGetAttributes, "cuPointerGetAttributes");
-
-  LOAD(arrayCreate, "cuArrayCreate_v2");
-  LOAD(array3DCreate, "cuArray3DCreate_v2");
-  LOAD(arrayDestroy, "cuArrayDestroy");
-
-  LOAD(streamCreate, "cuStreamCreate");
-  LOAD(streamCreateWithPriority, "cuStreamCreateWithPriority");
-  LOAD(streamDestroy, "cuStreamDestroy");
-  LOAD(streamSynchronize, "cuStreamSynchronize");
-  LOAD(streamQuery, "cuStreamQuery");
-  LOAD(streamGetFlags, "cuStreamGetFlags");
-  LOAD(streamGetPriority, "cuStreamGetPriority");
-  LOAD(streamGetDevResource, "cuStreamGetDevResource");
-  LOAD(streamGetGreenCtx, "cuStreamGetGreenCtx");
   b.streamWaitEvent = cuStreamWaitEventWrapper;
-
-  LOAD(eventCreate, "cuEventCreate");
-  LOAD(eventDestroy, "cuEventDestroy");
-  LOAD(eventRecord, "cuEventRecord");
-  LOAD(eventRecordWithFlags, "cuEventRecordWithFlags");
-  LOAD(eventSynchronize, "cuEventSynchronize");
-  LOAD(eventElapsedTime, "cuEventElapsedTime");
-  LOAD(eventQuery, "cuEventQuery");
   b.streamRecordEvent = cuEventRecordWrapper;
-  LOAD(streamAddCallback, "cuStreamAddCallback");
-  LOAD(streamLaunchHostFunc, "cuLaunchHostFunc");
-
-  LOAD(moduleLoad, "cuModuleLoad");
-  LOAD(moduleLoadData, "cuModuleLoadData");
-  LOAD(moduleLoadDataEx, "cuModuleLoadDataEx");
-  LOAD(moduleUnload, "cuModuleUnload");
-  LOAD(moduleGetFunction, "cuModuleGetFunction");
-  LOAD(moduleGetGlobal, "cuModuleGetGlobal_v2");
-
-  LOAD(funcGetAttribute, "cuFuncGetAttribute");
-  LOAD(funcSetAttribute, "cuFuncSetAttribute");
-  LOAD(funcSetCacheConfig, "cuFuncSetCacheConfig");
-  LOAD(funcSetSharedMemConfig, "cuFuncSetSharedMemConfig");
-  LOAD(occupancyMaxActiveBlocksPerMultiprocessor,
-       "cuOccupancyMaxActiveBlocksPerMultiprocessor");
-  LOAD(occupancyMaxActiveBlocksPerMultiprocessorWithFlags,
-       "cuOccupancyMaxActiveBlocksPerMultiprocessorWithFlags");
-  LOAD(occupancyAvailableDynamicSMemPerBlock,
-       "cuOccupancyAvailableDynamicSMemPerBlock");
-
-  LOAD(graphCreate, "cuGraphCreate");
-  LOAD(graphDestroy, "cuGraphDestroy");
-  LOAD(graphInstantiate, "cuGraphInstantiateWithFlags");
-  LOAD(graphLaunch, "cuGraphLaunch");
-  LOAD(graphDestroyExec, "cuGraphExecDestroy");
-  LOAD(graphDebugDotPrint, "cuGraphDebugDotPrint");
-  LOAD(graphAddKernelNode, "cuGraphAddKernelNode");
-  LOAD(graphAddHostNode, "cuGraphAddHostNode");
-  LOAD(graphAddMemFreeNode, "cuGraphAddMemFreeNode");
-  LOAD(graphAddMemAllocNode, "cuGraphAddMemAllocNode");
-  LOAD(graphAddMemcpyNode, "cuGraphAddMemcpyNode");
-
-  LOAD(launchKernel, "cuLaunchKernel");
-  LOAD(launchCooperativeKernel, "cuLaunchCooperativeKernel");
-
-  LOAD(getExportTable, "cuGetExportTable");
-
-  LOAD(greenCtxCreate, "cuGreenCtxCreate");
-  LOAD(greenCtxDestroy, "cuGreenCtxDestroy");
-  LOAD(greenCtxGetDevResource, "cuGreenCtxGetDevResource");
-  LOAD(greenCtxGetId, "cuGreenCtxGetId");
-  LOAD(greenCtxStreamCreate, "cuGreenCtxStreamCreate");
-  LOAD(greenCtxRecordEvent, "cuGreenCtxRecordEvent");
-  LOAD(greenCtxWaitEvent, "cuGreenCtxWaitEvent");
-
-  LOAD(devResourceGenerateDesc, "cuDevResourceGenerateDesc");
-  LOAD(devSmResourceSplitByCount, "cuDevSmResourceSplitByCount");
-
-  LOAD(streamBeginCapture, "cuStreamBeginCapture");
-  LOAD(streamEndCapture, "cuStreamEndCapture");
-  LOAD(streamIsCapturing, "cuStreamIsCapturing");
-  LOAD(streamBeginCaptureToGraph, "cuStreamBeginCaptureToGraph");
-  LOAD(streamUpdateCaptureDependencies, "cuStreamUpdateCaptureDependencies");
-
-  LOAD(occupancyMaxPotentialBlockSize, "cuOccupancyMaxPotentialBlockSize");
-
-  LOAD(memPoolCreate, "cuMemPoolCreate");
-  LOAD(memPoolDestroy, "cuMemPoolDestroy");
-  LOAD(memPoolSetAttribute, "cuMemPoolSetAttribute");
-  LOAD(memPoolGetAttribute, "cuMemPoolGetAttribute");
-  LOAD(memAllocFromPoolAsync, "cuMemAllocFromPoolAsync");
-  LOAD(memPoolExportToShareableHandle, "cuMemPoolExportToShareableHandle");
-  LOAD(memPoolImportFromShareableHandle, "cuMemPoolImportFromShareableHandle");
-  LOAD(memPoolExportPointer, "cuMemPoolExportPointer");
-  LOAD(memPoolImportPointer, "cuMemPoolImportPointer");
-
-  LOAD(memAdvise, "cuMemAdvise");
-
-  LOAD(deviceGetStreamPriorityRange, "cuCtxGetStreamPriorityRange");
-
-#undef LOAD
 
   {
     struct ArchNameHelper {
       static CUresult_b getArchName(char* name, int maxLen, CUdevice_b device) {
         Backend& bb = getFlavorBackend(true);
-        auto getAttr = reinterpret_cast<CUresult_b (*)(int*, int, CUdevice_b)>(
-            dlsym(bb.lib, "cuDeviceGetAttribute"));
+        auto getAttr = loadSymbol<decltype(Backend::deviceGetAttribute)>(
+            bb.lib, "cuDeviceGetAttribute");
         if (!getAttr) return 500;
         int major = 0, minor = 0;
         CUresult_b r1 = getAttr(&major, 75, device);
@@ -804,19 +863,13 @@ inline Backend loadCudaBackend() {
 
 #else  // CUDA not available or HIP
 
-inline Backend loadCudaBackend() {
-  Backend b{};
-  memset(&b, 0, sizeof(b));
-  return b;
-}
+inline Backend CuBackendLoader::loadCuda() { return {}; }
 
 #endif  // __has_include(<cuda.h>) && !defined(__HIP__)
 
 // --- CUDA-to-HIP attribute mapping ---
 
-namespace {
-
-inline int cudaToHipDeviceAttribute(int cudaAttr) {
+inline int CuBackendLoader::cudaToHipDeviceAttribute(int cudaAttr) {
   // Correct mapping from CUdevice_attribute (cuda.h) to hipDeviceAttribute_t
   // CUDA enum values (cuda.h) vs HIP enum values (hip_runtime_api.h) differ
   switch (cudaAttr) {
@@ -975,14 +1028,12 @@ inline int cudaToHipDeviceAttribute(int cudaAttr) {
   }
 }
 
-}  // anonymous namespace
-
 // --- HIP dlsym-based wrappers (header-free) ---
-inline int hipEventRecordWrapper(void* stream, void* event) {
-  Backend& b = getFlavorBackend(false);
+inline int CuBackendLoader::hipEventRecordWrapper(void* stream, void* event) {
+  const Backend& b = getFlavorBackend(false);
   if (!b.lib) return 1;
   using Fn = int (*)(void*, void*);
-  static Fn fn = reinterpret_cast<Fn>(dlsym(b.lib, "hipEventRecord"));
+  static Fn fn = loadSymbol<Fn>(b.lib, "hipEventRecord");
   if (!fn) return 1;
   return fn(event, stream);
 }
@@ -991,11 +1042,12 @@ inline int hipEventRecordWrapper(void* stream, void* event) {
 // counterpart; bind it through a wrapper so that the argument is always zero.
 // Passing an uninitialized value here crashes the ROCm runtime (it enables a
 // graph-capture code path in hipStreamWaitEvent).
-inline int hipStreamWaitEventWrapper(void* stream, void* event) {
-  Backend& b = getFlavorBackend(false);
+inline int CuBackendLoader::hipStreamWaitEventWrapper(void* stream,
+                                                      void* event) {
+  const Backend& b = getFlavorBackend(false);
   if (!b.lib) return 1;
   using Fn = int (*)(void*, void*, unsigned int);
-  static Fn fn = reinterpret_cast<Fn>(dlsym(b.lib, "hipStreamWaitEvent"));
+  static Fn fn = loadSymbol<Fn>(b.lib, "hipStreamWaitEvent");
   if (!fn) return 1;
   return fn(stream, event, 0);
 }
@@ -1003,18 +1055,17 @@ inline int hipStreamWaitEventWrapper(void* stream, void* event) {
 // hipModuleLaunchCooperativeKernel lacks the trailing extra argument of its
 // CUDA counterpart; bind it through a wrapper to prevent the remaining
 // arguments from shifting.
-inline int hipLaunchCooperativeKernelWrapper(
+inline int CuBackendLoader::hipLaunchCooperativeKernelWrapper(
     void* f, unsigned int gridDimX, unsigned int gridDimY,
     unsigned int gridDimZ, unsigned int blockDimX, unsigned int blockDimY,
     unsigned int blockDimZ, unsigned int sharedMemBytes, void* stream,
     void** kernelParams, void** /* extra */) {
-  Backend& b = getFlavorBackend(false);
+  const Backend& b = getFlavorBackend(false);
   if (!b.lib) return 1;
   using Fn =
       int (*)(void*, unsigned int, unsigned int, unsigned int, unsigned int,
               unsigned int, unsigned int, unsigned int, void*, void**);
-  static Fn fn =
-      reinterpret_cast<Fn>(dlsym(b.lib, "hipModuleLaunchCooperativeKernel"));
+  static Fn fn = loadSymbol<Fn>(b.lib, "hipModuleLaunchCooperativeKernel");
   if (!fn) return 1;
   return fn(f, gridDimX, gridDimY, gridDimZ, blockDimX, blockDimY, blockDimZ,
             sharedMemBytes, stream, kernelParams);
@@ -1022,9 +1073,8 @@ inline int hipLaunchCooperativeKernelWrapper(
 
 // --- HIP backend loader (uses dlsym, works without HIP headers) ---
 
-inline Backend loadHipBackend() {
+inline Backend CuBackendLoader::loadHip() {
   Backend b{};
-  memset(&b, 0, sizeof(b));
 
   b.lib = dlopen("libamdhip64.so", RTLD_LAZY | RTLD_GLOBAL);
   if (!b.lib) {
@@ -1034,93 +1084,211 @@ inline Backend loadHipBackend() {
     return b;
   }
 
-#define LOAD(name, hip_name) \
-  b.name = reinterpret_cast<decltype(Backend::name)>(dlsym(b.lib, hip_name))
+  static constexpr auto symbols = std::array{
+      symbol<&Backend::init>("hipInit"),
+      symbol<&Backend::driverGetVersion>("hipDriverGetVersion"),
+      symbol<&Backend::getErrorString>("hipDrvGetErrorString"),
+      symbol<&Backend::getErrorName>("hipDrvGetErrorName"),
+      symbol<&Backend::deviceGetCount>("hipGetDeviceCount"),
+      symbol<&Backend::deviceGet>("hipDeviceGet"),
+      symbol<&Backend::deviceGetName>("hipDeviceGetName"),
+      symbol<&Backend::deviceGetUuid>("hipDeviceGetUuid"),
+      symbol<&Backend::deviceGetPCIBusId>("hipDeviceGetPCIBusId"),
+      symbol<&Backend::deviceGetByPCIBusId>("hipDeviceGetByPCIBusId"),
+      symbol<&Backend::deviceTotalMem>("hipDeviceTotalMem"),
+      symbol<&Backend::deviceGetDefaultMemPool>("hipDeviceGetDefaultMemPool"),
+      symbol<&Backend::deviceGetMemPool>("hipDeviceGetMemPool"),
+      symbol<&Backend::deviceSetMemPool>("hipDeviceSetMemPool"),
+      symbol<&Backend::deviceGetLuid>("hipDeviceGetLuid"),
+      symbol<&Backend::deviceGetP2PAttribute>("hipDeviceGetP2PAttribute"),
+      symbol<&Backend::deviceCanAccessPeer>("hipDeviceCanAccessPeer"),
+      symbol<&Backend::deviceGetTexture1DLinearMaxWidth>(
+          "hipDeviceGetTexture1DLinearMaxWidth"),
+      symbol<&Backend::deviceGraphMemTrim>("hipDeviceGraphMemTrim"),
+      symbol<&Backend::deviceGetGraphMemAttribute>(
+          "hipDeviceGetGraphMemAttribute"),
+      symbol<&Backend::deviceSetGraphMemAttribute>(
+          "hipDeviceSetGraphMemAttribute"),
+      symbol<&Backend::deviceGetExecAffinitySupport>(
+          "hipDeviceGetExecAffinitySupport"),
 
-  LOAD(init, "hipInit");
-  LOAD(driverGetVersion, "hipDriverGetVersion");
-  LOAD(getErrorString, "hipDrvGetErrorString");
-  LOAD(getErrorName, "hipDrvGetErrorName");
-  LOAD(deviceGetCount, "hipGetDeviceCount");
-  LOAD(deviceGet, "hipDeviceGet");
+      symbol<&Backend::ctxGetCurrent>("hipCtxGetCurrent"),
+      symbol<&Backend::ctxPopCurrent>("hipCtxPopCurrent"),
+      symbol<&Backend::ctxPushCurrent>("hipCtxPushCurrent"),
+      symbol<&Backend::ctxEnablePeerAccess>("hipCtxEnablePeerAccess"),
+      symbol<&Backend::ctxDisablePeerAccess>("hipCtxDisablePeerAccess"),
+      symbol<&Backend::ctxGetDevice>("hipCtxGetDevice"),
+      symbol<&Backend::ctxGetFlags>("hipCtxGetFlags"),
+      symbol<&Backend::ctxGetSharedMemConfig>("hipCtxGetSharedMemConfig"),
+      symbol<&Backend::ctxSetSharedMemConfig>("hipCtxSetSharedMemConfig"),
+      symbol<&Backend::devicePrimaryCtxRetain>("hipDevicePrimaryCtxRetain"),
+      symbol<&Backend::devicePrimaryCtxRelease>("hipDevicePrimaryCtxRelease"),
+      symbol<&Backend::devicePrimaryCtxReset>("hipDevicePrimaryCtxReset"),
+      symbol<&Backend::devicePrimaryCtxGetState>("hipDevicePrimaryCtxGetState"),
+      symbol<&Backend::devicePrimaryCtxSetFlags>("hipDevicePrimaryCtxSetFlags"),
+      symbol<&Backend::streamAttachMemAsync>("hipStreamAttachMemAsync"),
+      symbol<&Backend::streamWaitValue32>("hipStreamWaitValue32"),
+      symbol<&Backend::streamWriteValue32>("hipStreamWriteValue32"),
+      symbol<&Backend::streamWaitValue64>("hipStreamWaitValue64"),
+      symbol<&Backend::streamWriteValue64>("hipStreamWriteValue64"),
+      symbol<&Backend::streamBatchMemOp>("hipStreamBatchMemOp"),
+      symbol<&Backend::streamGetDevice>("hipStreamGetDevice"),
+      symbol<&Backend::streamGetId>("hipStreamGetId"),
+      symbol<&Backend::memPoolTrimTo>("hipMemPoolTrimTo"),
+      symbol<&Backend::memPoolGetAccess>("hipMemPoolGetAccess"),
+      symbol<&Backend::memPoolSetAccess>("hipMemPoolSetAccess"),
+      symbol<&Backend::memAddressReserve>("hipMemAddressReserve"),
+      symbol<&Backend::memAddressFree>("hipMemAddressFree"),
+      symbol<&Backend::memCreate>("hipMemCreate"),
+      symbol<&Backend::memRelease>("hipMemRelease"),
+      symbol<&Backend::memMap>("hipMemMap"),
+      symbol<&Backend::memUnmap>("hipMemUnmap"),
+      symbol<&Backend::memSetAccess>("hipMemSetAccess"),
+      symbol<&Backend::memGetAccess>("hipMemGetAccess"),
+      symbol<&Backend::memGetAllocationGranularity>(
+          "hipMemGetAllocationGranularity"),
+      symbol<&Backend::memGetAllocationPropertiesFromHandle>(
+          "hipMemGetAllocationPropertiesFromHandle"),
+      symbol<&Backend::memRetainAllocationHandle>(
+          "hipMemRetainAllocationHandle"),
+      symbol<&Backend::memRangeGetAttribute>("hipMemRangeGetAttribute"),
+      symbol<&Backend::memRangeGetAttributes>("hipMemRangeGetAttributes"),
+      symbol<&Backend::memExportToShareableHandle>(
+          "hipMemExportToShareableHandle"),
+      symbol<&Backend::memImportFromShareableHandle>(
+          "hipMemImportFromShareableHandle"),
+      symbol<&Backend::ctxGetApiVersion>("hipCtxGetApiVersion"),
+      symbol<&Backend::ctxGetLimit>("hipDeviceGetLimit"),
+      symbol<&Backend::ctxSetLimit>("hipDeviceSetLimit"),
+
+      symbol<&Backend::memAlloc>("hipMalloc"),
+      symbol<&Backend::memAllocManaged>("hipMallocManaged"),
+      symbol<&Backend::memAllocAsync>("hipMallocAsync"),
+      symbol<&Backend::memFree>("hipFree"),
+      symbol<&Backend::memFreeAsync>("hipFreeAsync"),
+      symbol<&Backend::memHostAlloc>("hipHostMalloc"),
+      symbol<&Backend::memHostFree>("hipHostFree"),
+      symbol<&Backend::memHostRegister>("hipHostRegister"),
+      symbol<&Backend::memHostUnregister>("hipHostUnregister"),
+      symbol<&Backend::memHostGetDevicePointer>("hipHostGetDevicePointer"),
+      symbol<&Backend::memGetInfo>("hipMemGetInfo"),
+      symbol<&Backend::memPrefetchAsync>("hipMemPrefetchAsync"),
+      symbol<&Backend::memGetHandleForAddressRange>(
+          "hipMemGetHandleForAddressRange"),
+
+      symbol<&Backend::memcpyHtoD>("hipMemcpyHtoD"),
+      symbol<&Backend::memcpyDtoH>("hipMemcpyDtoH"),
+      symbol<&Backend::memcpyAsync>("hipMemcpyDtoDAsync"),
+      symbol<&Backend::memcpyHtoDAsync>("hipMemcpyHtoDAsync"),
+      symbol<&Backend::memcpyDtoHAsync>("hipMemcpyDtoHAsync"),
+      symbol<&Backend::memcpy2DAsync>("hipMemcpy2DAsync"),
+
+      symbol<&Backend::memsetD8>("hipMemsetD8"),
+      symbol<&Backend::memsetD16>("hipMemsetD16"),
+      symbol<&Backend::memsetD32>("hipMemsetD32"),
+      symbol<&Backend::memsetD8Async>("hipMemsetD8Async"),
+      symbol<&Backend::memsetD16Async>("hipMemsetD16Async"),
+      symbol<&Backend::memsetD32Async>("hipMemsetD32Async"),
+
+      symbol<&Backend::pointerSetAttribute>("hipPointerSetAttribute"),
+      symbol<&Backend::pointerGetAttribute>("hipPointerGetAttribute"),
+      // hipPointerGetAttributes has a different signature (struct output).
+
+      symbol<&Backend::arrayCreate>("hipArrayCreate"),
+      symbol<&Backend::array3DCreate>("hipArray3DCreate"),
+      symbol<&Backend::arrayDestroy>("hipArrayDestroy"),
+
+      symbol<&Backend::streamCreate>("hipStreamCreateWithFlags"),
+      symbol<&Backend::streamCreateWithPriority>("hipStreamCreateWithPriority"),
+      symbol<&Backend::streamDestroy>("hipStreamDestroy"),
+      symbol<&Backend::streamSynchronize>("hipStreamSynchronize"),
+      symbol<&Backend::streamQuery>("hipStreamQuery"),
+      symbol<&Backend::streamGetFlags>("hipStreamGetFlags"),
+      symbol<&Backend::streamGetPriority>("hipStreamGetPriority"),
+      symbol<&Backend::streamAddCallback>("hipStreamAddCallback"),
+      symbol<&Backend::streamLaunchHostFunc>("hipLaunchHostFunc"),
+
+      symbol<&Backend::eventCreate>("hipEventCreateWithFlags"),
+      symbol<&Backend::eventDestroy>("hipEventDestroy"),
+      symbol<&Backend::eventRecord>("hipEventRecord"),
+      symbol<&Backend::eventRecordWithFlags>("hipEventRecordWithFlags"),
+      symbol<&Backend::eventSynchronize>("hipEventSynchronize"),
+      symbol<&Backend::eventElapsedTime>("hipEventElapsedTime"),
+      symbol<&Backend::eventQuery>("hipEventQuery"),
+
+      symbol<&Backend::moduleLoad>("hipModuleLoad"),
+      symbol<&Backend::moduleLoadData>("hipModuleLoadData"),
+      symbol<&Backend::moduleUnload>("hipModuleUnload"),
+      symbol<&Backend::moduleGetFunction>("hipModuleGetFunction"),
+      symbol<&Backend::moduleGetGlobal>("hipModuleGetGlobal"),
+
+      symbol<&Backend::funcGetAttribute>("hipFuncGetAttribute"),
+      symbol<&Backend::funcSetAttribute>("hipFuncSetAttribute"),
+      symbol<&Backend::funcSetCacheConfig>("hipFuncSetCacheConfig"),
+      symbol<&Backend::funcSetSharedMemConfig>("hipFuncSetSharedMemConfig"),
+      symbol<&Backend::occupancyMaxActiveBlocksPerMultiprocessor>(
+          "hipModuleOccupancyMaxActiveBlocksPerMultiprocessor"),
+      symbol<&Backend::occupancyMaxActiveBlocksPerMultiprocessorWithFlags>(
+          "hipModuleOccupancyMaxActiveBlocksPerMultiprocessorWithFlags"),
+      symbol<&Backend::occupancyAvailableDynamicSMemPerBlock>(
+          "hipOccupancyAvailableDynamicSMemPerBlock"),
+
+      symbol<&Backend::graphCreate>("hipGraphCreate"),
+      symbol<&Backend::graphDestroy>("hipGraphDestroy"),
+      symbol<&Backend::graphInstantiate>("hipGraphInstantiateWithFlags"),
+      symbol<&Backend::graphLaunch>("hipGraphLaunch"),
+      symbol<&Backend::graphDestroyExec>("hipGraphExecDestroy"),
+      symbol<&Backend::graphDebugDotPrint>("hipGraphDebugDotPrint"),
+      symbol<&Backend::graphAddKernelNode>("hipGraphAddKernelNode"),
+      symbol<&Backend::graphAddHostNode>("hipGraphAddHostNode"),
+      symbol<&Backend::graphAddMemFreeNode>("hipGraphAddMemFreeNode"),
+      symbol<&Backend::graphAddMemAllocNode>("hipGraphAddMemAllocNode"),
+
+      symbol<&Backend::launchKernel>("hipModuleLaunchKernel"),
+      symbol<&Backend::getExportTable>("hipGetExportTable"),
+
+      symbol<&Backend::streamBeginCapture>("hipStreamBeginCapture"),
+      symbol<&Backend::streamEndCapture>("hipStreamEndCapture"),
+      symbol<&Backend::streamIsCapturing>("hipStreamIsCapturing"),
+      symbol<&Backend::streamBeginCaptureToGraph>(
+          "hipStreamBeginCaptureToGraph"),
+      symbol<&Backend::streamUpdateCaptureDependencies>(
+          "hipStreamUpdateCaptureDependencies"),
+
+      symbol<&Backend::occupancyMaxPotentialBlockSize>(
+          "hipModuleOccupancyMaxPotentialBlockSize"),
+
+      symbol<&Backend::memPoolCreate>("hipMemPoolCreate"),
+      symbol<&Backend::memPoolDestroy>("hipMemPoolDestroy"),
+      symbol<&Backend::memPoolSetAttribute>("hipMemPoolSetAttribute"),
+      symbol<&Backend::memPoolGetAttribute>("hipMemPoolGetAttribute"),
+      symbol<&Backend::memAllocFromPoolAsync>("hipMallocFromPoolAsync"),
+      symbol<&Backend::memPoolExportToShareableHandle>(
+          "hipMemPoolExportToShareableHandle"),
+      symbol<&Backend::memPoolImportFromShareableHandle>(
+          "hipMemPoolImportFromShareableHandle"),
+      symbol<&Backend::memPoolExportPointer>("hipMemPoolExportPointer"),
+      symbol<&Backend::memPoolImportPointer>("hipMemPoolImportPointer"),
+
+      symbol<&Backend::memAdvise>("hipMemAdvise"),
+      symbol<&Backend::deviceGetStreamPriorityRange>(
+          "hipDeviceGetStreamPriorityRange"),
+      symbol<&Backend::moduleLoadDataEx>("hipModuleLoadDataEx"),
+      symbol<&Backend::graphAddMemcpyNode>("hipGraphAddMemcpyNode"),
+  };
+  for (const auto& entry : symbols) {
+    entry.bind(b, entry.name);
+  }
+
   {
     using hipGetAttrFn = int (*)(int*, int, int);
     static hipGetAttrFn rawGetAttr =
-        reinterpret_cast<hipGetAttrFn>(dlsym(b.lib, "hipDeviceGetAttribute"));
+        loadSymbol<hipGetAttrFn>(b.lib, "hipDeviceGetAttribute");
     b.deviceGetAttribute = [](int* pi, int attr, int device) {
       if (!rawGetAttr) return 1;
       return rawGetAttr(pi, cudaToHipDeviceAttribute(attr), device);
     };
   }
-  LOAD(deviceGetName, "hipDeviceGetName");
-  LOAD(deviceGetUuid, "hipDeviceGetUuid");
-  LOAD(deviceGetPCIBusId, "hipDeviceGetPCIBusId");
-  LOAD(deviceGetByPCIBusId, "hipDeviceGetByPCIBusId");
-  LOAD(deviceTotalMem, "hipDeviceTotalMem");
-  LOAD(deviceGetDefaultMemPool, "hipDeviceGetDefaultMemPool");
-  LOAD(deviceGetMemPool, "hipDeviceGetMemPool");
-  LOAD(deviceSetMemPool, "hipDeviceSetMemPool");
-  LOAD(deviceGetLuid, "hipDeviceGetLuid");
-  LOAD(deviceGetP2PAttribute, "hipDeviceGetP2PAttribute");
-  LOAD(deviceCanAccessPeer, "hipDeviceCanAccessPeer");
-  LOAD(deviceGetTexture1DLinearMaxWidth, "hipDeviceGetTexture1DLinearMaxWidth");
-  LOAD(deviceGraphMemTrim, "hipDeviceGraphMemTrim");
-  LOAD(deviceGetGraphMemAttribute, "hipDeviceGetGraphMemAttribute");
-  LOAD(deviceSetGraphMemAttribute, "hipDeviceSetGraphMemAttribute");
-  LOAD(deviceGetExecAffinitySupport, "hipDeviceGetExecAffinitySupport");
-
-  LOAD(ctxGetCacheConfig, "hipCtxGetCacheConfig");
-  LOAD(ctxSetCacheConfig, "hipCtxSetCacheConfig");
-  LOAD(ctxGetCurrent, "hipCtxGetCurrent");
-  LOAD(ctxSetCurrent, "hipCtxSetCurrent");
-  LOAD(ctxPopCurrent, "hipCtxPopCurrent");
-  LOAD(ctxPushCurrent, "hipCtxPushCurrent");
-  LOAD(ctxEnablePeerAccess, "hipCtxEnablePeerAccess");
-  LOAD(ctxDisablePeerAccess, "hipCtxDisablePeerAccess");
-  LOAD(ctxGetDevice, "hipCtxGetDevice");
-  LOAD(ctxGetFlags, "hipCtxGetFlags");
-  LOAD(ctxGetSharedMemConfig, "hipCtxGetSharedMemConfig");
-  LOAD(ctxSetSharedMemConfig, "hipCtxSetSharedMemConfig");
-  LOAD(devicePrimaryCtxRetain, "hipDevicePrimaryCtxRetain");
-  LOAD(devicePrimaryCtxRelease, "hipDevicePrimaryCtxRelease");
-  LOAD(devicePrimaryCtxReset, "hipDevicePrimaryCtxReset");
-  LOAD(devicePrimaryCtxGetState, "hipDevicePrimaryCtxGetState");
-  LOAD(devicePrimaryCtxSetFlags, "hipDevicePrimaryCtxSetFlags");
-  LOAD(devicePrimaryCtxRetain, "hipDevicePrimaryCtxRetain");
-  LOAD(devicePrimaryCtxRelease, "hipDevicePrimaryCtxRelease");
-  LOAD(devicePrimaryCtxReset, "hipDevicePrimaryCtxReset");
-  LOAD(devicePrimaryCtxGetState, "hipDevicePrimaryCtxGetState");
-  LOAD(devicePrimaryCtxSetFlags, "hipDevicePrimaryCtxSetFlags");
-  LOAD(streamAttachMemAsync, "hipStreamAttachMemAsync");
-  LOAD(streamWaitValue32, "hipStreamWaitValue32");
-  LOAD(streamWriteValue32, "hipStreamWriteValue32");
-  LOAD(streamWaitValue64, "hipStreamWaitValue64");
-  LOAD(streamWriteValue64, "hipStreamWriteValue64");
-  LOAD(streamBatchMemOp, "hipStreamBatchMemOp");
-  LOAD(streamGetDevice, "hipStreamGetDevice");
-  LOAD(streamGetId, "hipStreamGetId");
-  LOAD(memPoolTrimTo, "hipMemPoolTrimTo");
-  LOAD(memPoolGetAccess, "hipMemPoolGetAccess");
-  LOAD(memPoolSetAccess, "hipMemPoolSetAccess");
-  LOAD(memAddressReserve, "hipMemAddressReserve");
-  LOAD(memAddressFree, "hipMemAddressFree");
-  LOAD(memCreate, "hipMemCreate");
-  LOAD(memRelease, "hipMemRelease");
-  LOAD(memMap, "hipMemMap");
-  LOAD(memUnmap, "hipMemUnmap");
-  LOAD(memSetAccess, "hipMemSetAccess");
-  LOAD(memGetAccess, "hipMemGetAccess");
-  LOAD(memGetAllocationGranularity, "hipMemGetAllocationGranularity");
-  LOAD(memGetAllocationPropertiesFromHandle,
-       "hipMemGetAllocationPropertiesFromHandle");
-  LOAD(memRetainAllocationHandle, "hipMemRetainAllocationHandle");
-  LOAD(memRangeGetAttribute, "hipMemRangeGetAttribute");
-  LOAD(memRangeGetAttributes, "hipMemRangeGetAttributes");
-  LOAD(memExportToShareableHandle, "hipMemExportToShareableHandle");
-  LOAD(memImportFromShareableHandle, "hipMemImportFromShareableHandle");
-  LOAD(ctxGetApiVersion, "hipCtxGetApiVersion");
-  LOAD(ctxGetLimit, "hipDeviceGetLimit");
-  LOAD(ctxSetLimit, "hipDeviceSetLimit");
 
   {
     using PrimaryCtxRetainFn = int (*)(void**, int);
@@ -1130,19 +1298,15 @@ inline Backend loadHipBackend() {
     using DeviceSetDeviceFn = int (*)(int);
 
     static PrimaryCtxRetainFn hipPrimaryCtxRetain =
-        reinterpret_cast<PrimaryCtxRetainFn>(
-            dlsym(b.lib, "hipDevicePrimaryCtxRetain"));
+        loadSymbol<PrimaryCtxRetainFn>(b.lib, "hipDevicePrimaryCtxRetain");
     static DeviceSynchronizeFn hipDeviceSynchronize =
-        reinterpret_cast<DeviceSynchronizeFn>(
-            dlsym(b.lib, "hipDeviceSynchronize"));
+        loadSymbol<DeviceSynchronizeFn>(b.lib, "hipDeviceSynchronize");
     static DeviceGetCacheConfigFn hipDeviceGetCacheConfig =
-        reinterpret_cast<DeviceGetCacheConfigFn>(
-            dlsym(b.lib, "hipDeviceGetCacheConfig"));
+        loadSymbol<DeviceGetCacheConfigFn>(b.lib, "hipDeviceGetCacheConfig");
     static DeviceSetCacheConfigFn hipDeviceSetCacheConfig =
-        reinterpret_cast<DeviceSetCacheConfigFn>(
-            dlsym(b.lib, "hipDeviceSetCacheConfig"));
+        loadSymbol<DeviceSetCacheConfigFn>(b.lib, "hipDeviceSetCacheConfig");
     static DeviceSetDeviceFn hipSetDeviceFn =
-        reinterpret_cast<DeviceSetDeviceFn>(dlsym(b.lib, "hipSetDevice"));
+        loadSymbol<DeviceSetDeviceFn>(b.lib, "hipSetDevice");
 
     // Map primary contexts to their device ordinal. Unlike CUDA's
     // cuCtxSetCurrent, the HIP runtime API has no way to activate a context;
@@ -1180,8 +1344,8 @@ inline Backend loadHipBackend() {
       }
       // Unknown context: fall back to the legacy HIP API.
       using CtxSetCurrentFn = int (*)(void*);
-      static CtxSetCurrentFn fn = reinterpret_cast<CtxSetCurrentFn>(
-          dlsym(getFlavorBackend(false).lib, "hipCtxSetCurrent"));
+      static CtxSetCurrentFn fn = loadSymbol<CtxSetCurrentFn>(
+          getFlavorBackend(false).lib, "hipCtxSetCurrent");
       if (!fn) return 1;
       return fn(ctx);
     };
@@ -1199,33 +1363,6 @@ inline Backend loadHipBackend() {
     };
   }
 
-  LOAD(memAlloc, "hipMalloc");
-  LOAD(memAllocManaged, "hipMallocManaged");
-  LOAD(memAllocAsync, "hipMallocAsync");
-  LOAD(memFree, "hipFree");
-  LOAD(memFreeAsync, "hipFreeAsync");
-  LOAD(memHostAlloc, "hipHostMalloc");
-  LOAD(memHostFree, "hipHostFree");
-  LOAD(memHostRegister, "hipHostRegister");
-  LOAD(memHostUnregister, "hipHostUnregister");
-  LOAD(memHostGetDevicePointer, "hipHostGetDevicePointer");
-  LOAD(memGetInfo, "hipMemGetInfo");
-  LOAD(memPrefetchAsync, "hipMemPrefetchAsync");
-  LOAD(memGetHandleForAddressRange, "hipMemGetHandleForAddressRange");
-
-  LOAD(memcpyHtoD, "hipMemcpyHtoD");
-  LOAD(memcpyDtoH, "hipMemcpyDtoH");
-  LOAD(memcpyAsync, "hipMemcpyDtoDAsync");
-  LOAD(memcpyHtoDAsync, "hipMemcpyHtoDAsync");
-  LOAD(memcpyDtoHAsync, "hipMemcpyDtoHAsync");
-  LOAD(memcpy2DAsync, "hipMemcpy2DAsync");
-
-  LOAD(memsetD8, "hipMemsetD8");
-  LOAD(memsetD16, "hipMemsetD16");
-  LOAD(memsetD32, "hipMemsetD32");
-  LOAD(memsetD8Async, "hipMemsetD8Async");
-  LOAD(memsetD16Async, "hipMemsetD16Async");
-  LOAD(memsetD32Async, "hipMemsetD32Async");
   {
     using hipMemset2DFn = int (*)(void*, size_t, int, size_t, size_t);
     using hipMemsetD16Fn = int (*)(void*, unsigned short, size_t);
@@ -1236,19 +1373,17 @@ inline Backend loadHipBackend() {
     using hipMemsetD32AsyncFn = int (*)(void*, unsigned int, size_t, void*);
 
     static hipMemset2DFn rawMemset2D =
-        reinterpret_cast<hipMemset2DFn>(dlsym(b.lib, "hipMemset2D"));
+        loadSymbol<hipMemset2DFn>(b.lib, "hipMemset2D");
     static hipMemsetD16Fn rawMemsetD16 =
-        reinterpret_cast<hipMemsetD16Fn>(dlsym(b.lib, "hipMemsetD16"));
+        loadSymbol<hipMemsetD16Fn>(b.lib, "hipMemsetD16");
     static hipMemsetD32Fn rawMemsetD32 =
-        reinterpret_cast<hipMemsetD32Fn>(dlsym(b.lib, "hipMemsetD32"));
+        loadSymbol<hipMemsetD32Fn>(b.lib, "hipMemsetD32");
     static hipMemset2DAsyncFn rawMemset2DAsync =
-        reinterpret_cast<hipMemset2DAsyncFn>(dlsym(b.lib, "hipMemset2DAsync"));
+        loadSymbol<hipMemset2DAsyncFn>(b.lib, "hipMemset2DAsync");
     static hipMemsetD16AsyncFn rawMemsetD16Async =
-        reinterpret_cast<hipMemsetD16AsyncFn>(
-            dlsym(b.lib, "hipMemsetD16Async"));
+        loadSymbol<hipMemsetD16AsyncFn>(b.lib, "hipMemsetD16Async");
     static hipMemsetD32AsyncFn rawMemsetD32Async =
-        reinterpret_cast<hipMemsetD32AsyncFn>(
-            dlsym(b.lib, "hipMemsetD32Async"));
+        loadSymbol<hipMemsetD32AsyncFn>(b.lib, "hipMemsetD32Async");
 
     b.memsetD2D8 = [](CUdeviceptr_b dst, size_t pitch, unsigned char value,
                       size_t width, size_t height) {
@@ -1307,108 +1442,20 @@ inline Backend loadHipBackend() {
     };
   }
 
-  LOAD(pointerSetAttribute, "hipPointerSetAttribute");
-  LOAD(pointerGetAttribute, "hipPointerGetAttribute");
-  // pointerGetAttributes: HIP signature differs
-  // (hipPointerGetAttributes(hipPointerAttribute_t*, const void*)). Only loaded
-  // for CUDA.
-
-  LOAD(arrayCreate, "hipArrayCreate");
-  LOAD(array3DCreate, "hipArray3DCreate");
-  LOAD(arrayDestroy, "hipArrayDestroy");
-
-  LOAD(streamCreate, "hipStreamCreateWithFlags");
-  LOAD(streamCreateWithPriority, "hipStreamCreateWithPriority");
-  LOAD(streamDestroy, "hipStreamDestroy");
-  LOAD(streamSynchronize, "hipStreamSynchronize");
-  LOAD(streamQuery, "hipStreamQuery");
   b.streamWaitEvent = reinterpret_cast<decltype(Backend::streamWaitEvent)>(
       hipStreamWaitEventWrapper);
-  LOAD(streamGetFlags, "hipStreamGetFlags");
-  LOAD(streamGetPriority, "hipStreamGetPriority");
-  LOAD(streamAddCallback, "hipStreamAddCallback");
-  LOAD(streamLaunchHostFunc, "hipLaunchHostFunc");
-
-  LOAD(eventCreate, "hipEventCreateWithFlags");
-  LOAD(eventDestroy, "hipEventDestroy");
-  LOAD(eventRecord, "hipEventRecord");
-  LOAD(eventRecordWithFlags, "hipEventRecordWithFlags");
-  LOAD(eventSynchronize, "hipEventSynchronize");
-  LOAD(eventElapsedTime, "hipEventElapsedTime");
-  LOAD(eventQuery, "hipEventQuery");
   b.streamRecordEvent = reinterpret_cast<decltype(Backend::streamRecordEvent)>(
       hipEventRecordWrapper);
-
-  LOAD(moduleLoad, "hipModuleLoad");
-  LOAD(moduleLoadData, "hipModuleLoadData");
-  LOAD(moduleUnload, "hipModuleUnload");
-  LOAD(moduleGetFunction, "hipModuleGetFunction");
-  LOAD(moduleGetGlobal, "hipModuleGetGlobal");
-
-  LOAD(funcGetAttribute, "hipFuncGetAttribute");
-  LOAD(funcSetAttribute, "hipFuncSetAttribute");
-  LOAD(funcSetCacheConfig, "hipFuncSetCacheConfig");
-  LOAD(funcSetSharedMemConfig, "hipFuncSetSharedMemConfig");
-  LOAD(occupancyMaxActiveBlocksPerMultiprocessor,
-       "hipModuleOccupancyMaxActiveBlocksPerMultiprocessor");
-  LOAD(occupancyMaxActiveBlocksPerMultiprocessorWithFlags,
-       "hipModuleOccupancyMaxActiveBlocksPerMultiprocessorWithFlags");
-  LOAD(occupancyAvailableDynamicSMemPerBlock,
-       "hipOccupancyAvailableDynamicSMemPerBlock");
-
-  LOAD(graphCreate, "hipGraphCreate");
-  LOAD(graphDestroy, "hipGraphDestroy");
-  LOAD(graphInstantiate, "hipGraphInstantiateWithFlags");
-  LOAD(graphLaunch, "hipGraphLaunch");
-  LOAD(graphDestroyExec, "hipGraphExecDestroy");
-  LOAD(graphDebugDotPrint, "hipGraphDebugDotPrint");
-  LOAD(graphAddKernelNode, "hipGraphAddKernelNode");
-  LOAD(graphAddHostNode, "hipGraphAddHostNode");
-  LOAD(graphAddMemFreeNode, "hipGraphAddMemFreeNode");
-  LOAD(graphAddMemAllocNode, "hipGraphAddMemAllocNode");
-
-  LOAD(launchKernel, "hipModuleLaunchKernel");
   b.launchCooperativeKernel =
       reinterpret_cast<decltype(Backend::launchCooperativeKernel)>(
           hipLaunchCooperativeKernelWrapper);
 
-  LOAD(getExportTable, "hipGetExportTable");
-
-  LOAD(streamBeginCapture, "hipStreamBeginCapture");
-  LOAD(streamEndCapture, "hipStreamEndCapture");
-  LOAD(streamIsCapturing, "hipStreamIsCapturing");
-  LOAD(streamBeginCaptureToGraph, "hipStreamBeginCaptureToGraph");
-  LOAD(streamUpdateCaptureDependencies, "hipStreamUpdateCaptureDependencies");
-
-  LOAD(occupancyMaxPotentialBlockSize,
-       "hipModuleOccupancyMaxPotentialBlockSize");
-
-  LOAD(memPoolCreate, "hipMemPoolCreate");
-  LOAD(memPoolDestroy, "hipMemPoolDestroy");
-  LOAD(memPoolSetAttribute, "hipMemPoolSetAttribute");
-  LOAD(memPoolGetAttribute, "hipMemPoolGetAttribute");
-  LOAD(memAllocFromPoolAsync, "hipMallocFromPoolAsync");
-  LOAD(memPoolExportToShareableHandle, "hipMemPoolExportToShareableHandle");
-  LOAD(memPoolImportFromShareableHandle, "hipMemPoolImportFromShareableHandle");
-  LOAD(memPoolExportPointer, "hipMemPoolExportPointer");
-  LOAD(memPoolImportPointer, "hipMemPoolImportPointer");
-
-  LOAD(memAdvise, "hipMemAdvise");
-
-  LOAD(deviceGetStreamPriorityRange, "hipDeviceGetStreamPriorityRange");
-
-#undef LOAD
-
-  b.moduleLoadDataEx = reinterpret_cast<decltype(Backend::moduleLoadDataEx)>(
-      dlsym(b.lib, "hipModuleLoadDataEx"));
-  b.graphAddMemcpyNode =
-      reinterpret_cast<decltype(Backend::graphAddMemcpyNode)>(
-          dlsym(b.lib, "hipGraphAddMemcpyNode"));
   {
     struct ArchNameHelper {
       static CUresult_b getArchName(char* name, int maxLen, CUdevice_b device) {
-        auto getProps = reinterpret_cast<int (*)(void*, int)>(
-            dlsym(hipLib(), "hipGetDevicePropertiesR0600"));
+        using GetPropsFn = int (*)(void*, int);
+        auto getProps =
+            loadSymbol<GetPropsFn>(hipLib(), "hipGetDevicePropertiesR0600");
         if (!getProps) return 1;
         char propBuf[1472] = {};
         int err = getProps(propBuf, device);
@@ -1429,6 +1476,16 @@ inline Backend loadHipBackend() {
 
   b.is_cuda = 0;
   return b;
+}
+
+}  // namespace cudawrappers::detail
+
+inline Backend loadCudaBackend() {
+  return cudawrappers::detail::CuBackendLoader::loadCuda();
+}
+
+inline Backend loadHipBackend() {
+  return cudawrappers::detail::CuBackendLoader::loadHip();
 }
 
 #endif  // CU_BACKEND_H
