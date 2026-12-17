@@ -11,8 +11,6 @@ project adheres to [Semantic Versioning](http://semver.org/).
   `cuda.h` by `tools/gen_cudawrappers_constants.py` into
   `cudawrappers_constants.hpp` instead of hand-mirrored in `cu.hpp`. CI
   regenerates the header and fails on drift.
-- Updated the CI build matrix from CUDA 13.0.2 to 13.5.1 and retained CUDA
-  12.9.1 coverage.
 
 ### Fixed
 
