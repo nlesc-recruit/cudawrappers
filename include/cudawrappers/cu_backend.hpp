@@ -457,68 +457,85 @@ inline Backend& getBackend() {
   return empty;
 }
 
-namespace util {
+namespace cudawrappers::detail {
 
-template <typename Fn>
-Fn loadSymbol(void* lib, const char* name) {
-  static_assert(
-      std::is_pointer_v<Fn> && std::is_function_v<std::remove_pointer_t<Fn>>,
-      "loadSymbol requires a function pointer type");
-  return reinterpret_cast<Fn>(dlsym(lib, name));
-}
+class CuBackendLoader {
+private:
+  friend auto ::loadCudaBackend() -> Backend;
+  friend auto ::loadHipBackend() -> Backend;
 
-template <typename Fn>
-void bindSymbol(void* lib, Fn& fn, const char* name) {
-  fn = loadSymbol<Fn>(lib, name);
-}
+  template <typename Fn>
+  static Fn loadSymbol(void* lib, const char* name) {
+    static_assert(
+        std::is_pointer_v<Fn> && std::is_function_v<std::remove_pointer_t<Fn>>,
+        "loadSymbol requires a function pointer type");
+    return reinterpret_cast<Fn>(dlsym(lib, name));
+  }
 
-struct BackendSymbol {
-  const char* name;
-  void (*bind)(Backend&, const char*);
+  template <typename Fn>
+  static void bindSymbol(void* lib, Fn& fn, const char* name) {
+    fn = loadSymbol<Fn>(lib, name);
+  }
+
+  struct BackendSymbol {
+    const char* name;
+    void (*bind)(Backend&, const char*);
+  };
+
+  // Use one table entry type without losing each member's signature.
+  template <auto Member>
+  static constexpr BackendSymbol symbol(const char* name) {
+    return {name, [](Backend& backend, const char* symbolName) {
+              bindSymbol(backend.lib, backend.*Member, symbolName);
+            }};
+  }
+
+  static Backend loadCuda();
+  static int cudaMemcpy2DAsyncWrapper(void* dst, size_t dpitch, const void* src,
+                                      size_t spitch, size_t width,
+                                      size_t height, int kind, void* stream);
+  static int cuEventRecordWrapper(void* stream, void* event);
+  static int cuStreamWaitEventWrapper(void* stream, void* event);
+
+  static Backend loadHip();
+  static int cudaToHipDeviceAttribute(int cudaAttr);
+  static int hipEventRecordWrapper(void* stream, void* event);
+  static int hipStreamWaitEventWrapper(void* stream, void* event);
+  static int hipLaunchCooperativeKernelWrapper(
+      void* f, unsigned int gridDimX, unsigned int gridDimY,
+      unsigned int gridDimZ, unsigned int blockDimX, unsigned int blockDimY,
+      unsigned int blockDimZ, unsigned int sharedMemBytes, void* stream,
+      void** kernelParams, void** extra);
 };
-
-// Keep each member's function signature while giving every entry the same type.
-template <auto Member>
-constexpr BackendSymbol symbol(const char* name) {
-  return {name, [](Backend& backend, const char* symbolName) {
-            bindSymbol(backend.lib, backend.*Member, symbolName);
-          }};
-}
-
-}  // namespace util
 
 // --- CUDA backend (loaded entirely via dlsym, no CUDA headers needed) ---
 
 #if !defined(__HIP__) && __has_include(<cuda.h>)
 
-namespace {
-
-// Layout-compatible with CUDA_MEMCPY2D from cuda.h (must match exactly)
-struct CUDA_MEMCPY2D_compat {
-  size_t srcXInBytes;
-  size_t srcY;
-  int srcMemoryType;
-  const void* srcHost;
-  unsigned long long srcDevice;
-  void* srcArray;
-  size_t srcPitch;
-  size_t dstXInBytes;
-  size_t dstY;
-  int dstMemoryType;
-  void* dstHost;
-  unsigned long long dstDevice;
-  void* dstArray;
-  size_t dstPitch;
-  size_t WidthInBytes;
-  size_t Height;
-};
-
-inline int cudaMemcpy2DAsyncWrapper(void* dst, size_t dpitch, const void* src,
-                                    size_t spitch, size_t width, size_t height,
-                                    int kind, void* stream) {
+inline int CuBackendLoader::cudaMemcpy2DAsyncWrapper(
+    void* dst, size_t dpitch, const void* src, size_t spitch, size_t width,
+    size_t height, int kind, void* stream) {
   Backend& b = getFlavorBackend(true);
   if (!b.lib) return 1;
-  CUDA_MEMCPY2D_compat copyParams = {};
+  // Layout-compatible with CUDA_MEMCPY2D from cuda.h (must match exactly).
+  struct CUDA_MEMCPY2D_compat {
+    size_t srcXInBytes;
+    size_t srcY;
+    int srcMemoryType;
+    const void* srcHost;
+    unsigned long long srcDevice;
+    void* srcArray;
+    size_t srcPitch;
+    size_t dstXInBytes;
+    size_t dstY;
+    int dstMemoryType;
+    void* dstHost;
+    unsigned long long dstDevice;
+    void* dstArray;
+    size_t dstPitch;
+    size_t WidthInBytes;
+    size_t Height;
+  } copyParams{};
   copyParams.WidthInBytes = width;
   copyParams.Height = height;
   copyParams.srcPitch = spitch;
@@ -535,33 +552,31 @@ inline int cudaMemcpy2DAsyncWrapper(void* dst, size_t dpitch, const void* src,
     copyParams.dstHost = dst;
   }
   using Fn = CUresult_b (*)(const void*, void*);
-  static Fn fn = util::loadSymbol<Fn>(b.lib, "cuMemcpy2DAsync_v2");
+  static Fn fn = loadSymbol<Fn>(b.lib, "cuMemcpy2DAsync_v2");
   if (!fn) return 1;
   return fn(&copyParams, stream);
 }
 
-inline int cuEventRecordWrapper(void* stream, void* event) {
+inline int CuBackendLoader::cuEventRecordWrapper(void* stream, void* event) {
   Backend& b = getFlavorBackend(true);
   if (!b.lib) return 1;
   using Fn = CUresult_b (*)(void*, void*);
-  static Fn fn = util::loadSymbol<Fn>(b.lib, "cuEventRecord");
+  static Fn fn = loadSymbol<Fn>(b.lib, "cuEventRecord");
   if (!fn) return 1;
   return fn(event, stream);
 }
 
-inline int cuStreamWaitEventWrapper(void* stream, void* event) {
+inline int CuBackendLoader::cuStreamWaitEventWrapper(void* stream,
+                                                     void* event) {
   Backend& b = getFlavorBackend(true);
   if (!b.lib) return 1;
   using Fn = CUresult_b (*)(void*, void*, unsigned int);
-  static Fn fn = util::loadSymbol<Fn>(b.lib, "cuStreamWaitEvent");
+  static Fn fn = loadSymbol<Fn>(b.lib, "cuStreamWaitEvent");
   if (!fn) return 1;
   return fn(stream, event, 0);
 }
 
-}  // anonymous namespace
-
-inline Backend loadCudaBackend() {
-  using util::symbol;
+inline Backend CuBackendLoader::loadCuda() {
   Backend b{};
 
   b.lib = dlopen("libcuda.so.1", RTLD_LAZY | RTLD_GLOBAL);
@@ -816,7 +831,7 @@ inline Backend loadCudaBackend() {
   }
 
   if (!b.ctxCreate) {
-    util::bindSymbol(b.lib, b.ctxCreate, "cuCtxCreate");
+    bindSymbol(b.lib, b.ctxCreate, "cuCtxCreate");
   }
   b.memcpy2DAsync = reinterpret_cast<decltype(Backend::memcpy2DAsync)>(
       cudaMemcpy2DAsyncWrapper);
@@ -827,7 +842,7 @@ inline Backend loadCudaBackend() {
     struct ArchNameHelper {
       static CUresult_b getArchName(char* name, int maxLen, CUdevice_b device) {
         Backend& bb = getFlavorBackend(true);
-        auto getAttr = util::loadSymbol<decltype(Backend::deviceGetAttribute)>(
+        auto getAttr = loadSymbol<decltype(Backend::deviceGetAttribute)>(
             bb.lib, "cuDeviceGetAttribute");
         if (!getAttr) return 500;
         int major = 0, minor = 0;
@@ -848,15 +863,13 @@ inline Backend loadCudaBackend() {
 
 #else  // CUDA not available or HIP
 
-inline Backend loadCudaBackend() { return {}; }
+inline Backend CuBackendLoader::loadCuda() { return {}; }
 
 #endif  // __has_include(<cuda.h>) && !defined(__HIP__)
 
 // --- CUDA-to-HIP attribute mapping ---
 
-namespace {
-
-inline int cudaToHipDeviceAttribute(int cudaAttr) {
+inline int CuBackendLoader::cudaToHipDeviceAttribute(int cudaAttr) {
   // Correct mapping from CUdevice_attribute (cuda.h) to hipDeviceAttribute_t
   // CUDA enum values (cuda.h) vs HIP enum values (hip_runtime_api.h) differ
   switch (cudaAttr) {
@@ -1015,14 +1028,12 @@ inline int cudaToHipDeviceAttribute(int cudaAttr) {
   }
 }
 
-}  // anonymous namespace
-
 // --- HIP dlsym-based wrappers (header-free) ---
-inline int hipEventRecordWrapper(void* stream, void* event) {
+inline int CuBackendLoader::hipEventRecordWrapper(void* stream, void* event) {
   const Backend& b = getFlavorBackend(false);
   if (!b.lib) return 1;
   using Fn = int (*)(void*, void*);
-  static Fn fn = util::loadSymbol<Fn>(b.lib, "hipEventRecord");
+  static Fn fn = loadSymbol<Fn>(b.lib, "hipEventRecord");
   if (!fn) return 1;
   return fn(event, stream);
 }
@@ -1031,11 +1042,12 @@ inline int hipEventRecordWrapper(void* stream, void* event) {
 // counterpart; bind it through a wrapper so that the argument is always zero.
 // Passing an uninitialized value here crashes the ROCm runtime (it enables a
 // graph-capture code path in hipStreamWaitEvent).
-inline int hipStreamWaitEventWrapper(void* stream, void* event) {
+inline int CuBackendLoader::hipStreamWaitEventWrapper(void* stream,
+                                                      void* event) {
   const Backend& b = getFlavorBackend(false);
   if (!b.lib) return 1;
   using Fn = int (*)(void*, void*, unsigned int);
-  static Fn fn = util::loadSymbol<Fn>(b.lib, "hipStreamWaitEvent");
+  static Fn fn = loadSymbol<Fn>(b.lib, "hipStreamWaitEvent");
   if (!fn) return 1;
   return fn(stream, event, 0);
 }
@@ -1043,7 +1055,7 @@ inline int hipStreamWaitEventWrapper(void* stream, void* event) {
 // hipModuleLaunchCooperativeKernel lacks the trailing extra argument of its
 // CUDA counterpart; bind it through a wrapper to prevent the remaining
 // arguments from shifting.
-inline int hipLaunchCooperativeKernelWrapper(
+inline int CuBackendLoader::hipLaunchCooperativeKernelWrapper(
     void* f, unsigned int gridDimX, unsigned int gridDimY,
     unsigned int gridDimZ, unsigned int blockDimX, unsigned int blockDimY,
     unsigned int blockDimZ, unsigned int sharedMemBytes, void* stream,
@@ -1053,8 +1065,7 @@ inline int hipLaunchCooperativeKernelWrapper(
   using Fn =
       int (*)(void*, unsigned int, unsigned int, unsigned int, unsigned int,
               unsigned int, unsigned int, unsigned int, void*, void**);
-  static Fn fn =
-      util::loadSymbol<Fn>(b.lib, "hipModuleLaunchCooperativeKernel");
+  static Fn fn = loadSymbol<Fn>(b.lib, "hipModuleLaunchCooperativeKernel");
   if (!fn) return 1;
   return fn(f, gridDimX, gridDimY, gridDimZ, blockDimX, blockDimY, blockDimZ,
             sharedMemBytes, stream, kernelParams);
@@ -1062,9 +1073,7 @@ inline int hipLaunchCooperativeKernelWrapper(
 
 // --- HIP backend loader (uses dlsym, works without HIP headers) ---
 
-inline Backend loadHipBackend() {
-  using util::loadSymbol;
-  using util::symbol;
+inline Backend CuBackendLoader::loadHip() {
   Backend b{};
 
   b.lib = dlopen("libamdhip64.so", RTLD_LAZY | RTLD_GLOBAL);
@@ -1467,6 +1476,16 @@ inline Backend loadHipBackend() {
 
   b.is_cuda = 0;
   return b;
+}
+
+}  // namespace cudawrappers::detail
+
+inline Backend loadCudaBackend() {
+  return cudawrappers::detail::CuBackendLoader::loadCuda();
+}
+
+inline Backend loadHipBackend() {
+  return cudawrappers::detail::CuBackendLoader::loadHip();
 }
 
 #endif  // CU_BACKEND_H
