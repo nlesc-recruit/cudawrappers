@@ -9,6 +9,10 @@ project adheres to [Semantic Versioning](http://semver.org/).
 
 - Refactor CUDA and HIP backend loading to use `constexpr` symbol tables, a
   typed `dlsym` helper, and brace initialization.
+- The CUDA driver API constants for the headerless build path are generated from
+  `cuda.h` by `tools/gen_cudawrappers_constants.py` into
+  `cudawrappers_constants.hpp` instead of hand-mirrored in `cu.hpp`. CI
+  regenerates the header and fails on drift.
 
 ### Fixed
 
