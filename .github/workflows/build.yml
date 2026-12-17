@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        cuda-version: ["12.9.1", "13.0.2"]
+        cuda-version: ["12.9.1", "13.5.1"]
     steps:
       - uses: actions/checkout@v3
         with:
@@ -24,6 +24,7 @@ jobs:
           echo "GITHUB_REF_NAME = $GITHUB_REF_NAME"
 
       - name: Install CUDA ${{ matrix.cuda-version }}
+        if: matrix.cuda-version == '12.9.1'
         uses: Jimver/cuda-toolkit@v0.2.35
         with:
           cuda: ${{ matrix.cuda-version }}
@@ -31,6 +32,26 @@ jobs:
           sub-packages: '["runtime", "nvcc", "nvml-dev", "nvrtc-dev", "nvtx"]'
           non-cuda-sub-packages: '["libcufft-dev"]'
           linux-local-args: '["--toolkit"]'
+
+      # Jimver/cuda-toolkit does not yet support CUDA 13.5.
+      - name: Install CUDA ${{ matrix.cuda-version }} from NVIDIA
+        if: matrix.cuda-version == '13.5.1'
+        run: |
+          curl --fail --silent --show-error --location \
+            https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-keyring_1.1-1_all.deb \
+            --output "$RUNNER_TEMP/cuda-keyring.deb"
+          sudo dpkg -i "$RUNNER_TEMP/cuda-keyring.deb"
+          sudo apt-get update
+          # CUDA Toolkit 13.5.1 components use separate package versions.
+          sudo apt-get install -y --no-install-recommends \
+            cuda-nvcc-13-5=13.5.79-1 \
+            cuda-cudart-dev-13-5=13.5.76-1 \
+            cuda-nvml-dev-13-5=13.5.79-1 \
+            cuda-nvrtc-dev-13-5=13.5.79-1 \
+            cuda-nvtx-13-5=13.5.76-1 \
+            libcufft-dev-13-5=12.5.0.65-1
+          echo "CUDAToolkit_ROOT=/usr/local/cuda-13.5" >> "$GITHUB_ENV"
+          echo "/usr/local/cuda-13.5/bin" >> "$GITHUB_PATH"
 
       - name: Show tool versions
         run: |
@@ -40,8 +61,14 @@ jobs:
 
       - name: Build in CUDA mode
         shell: bash -el {0}
+        env:
+          # CUDA 13.5 installs the NVML stub, not the driver library needed to list tests.
+          CATCH_DISCOVERY_MODE: ${{ matrix.cuda-version == '13.5.1' && 'PRE_TEST' || 'POST_BUILD' }}
         run: |
-          cmake -DCUDAWRAPPERS_BUILD_TESTING=True -DCUDAWRAPPERS_COMPONENTS='cu;cufft;nvml;nvrtc' -S . -B build -DCMAKE_INSTALL_PREFIX=install
+          cmake -DCUDAWRAPPERS_BUILD_TESTING=True \
+            -DCUDAWRAPPERS_COMPONENTS='cu;cufft;nvml;nvrtc' \
+            -DCMAKE_CATCH_DISCOVER_TESTS_DISCOVERY_MODE="$CATCH_DISCOVERY_MODE" \
+            -S . -B build -DCMAKE_INSTALL_PREFIX=install
           cmake --build build -j
           cmake --install build
 
