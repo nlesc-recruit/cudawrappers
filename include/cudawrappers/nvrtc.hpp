@@ -82,9 +82,11 @@ inline std::vector<std::string> cudaRuntimeLibCandidates(
     if (!value || !*value) continue;
     for (const std::string &name : names) {
       candidates.push_back(
-          (std::filesystem::path(value) / "lib64" / name).string());
+          (std::filesystem::path(value) / "lib64" / std::filesystem::path(name))
+              .string());
       candidates.push_back(
-          (std::filesystem::path(value) / "lib" / name).string());
+          (std::filesystem::path(value) / "lib" / std::filesystem::path(name))
+              .string());
     }
     break;
   }

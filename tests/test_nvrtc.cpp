@@ -46,14 +46,16 @@ TEST_CASE("nvrtc::detail candidate lookup prefers CUDA_HOME", "[loader]") {
   CHECK(candidates[1] == "/opt/fake-cuda/lib/libnvrtc.so.13");
   CHECK(candidates[2] == "libnvrtc.so.13");
 
-  if (oldHome)
+  if (oldHome) {
     ::setenv("CUDA_HOME", oldHome, 1);
-  else
+  } else {
     ::unsetenv("CUDA_HOME");
-  if (oldPath)
+  }
+  if (oldPath) {
     ::setenv("CUDA_PATH", oldPath, 1);
-  else
+  } else {
     ::unsetenv("CUDA_PATH");
+  }
 }
 #endif
 
