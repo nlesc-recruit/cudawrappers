@@ -44,7 +44,6 @@ jobs:
           # Listing GPU tests can require driver libraries unavailable on build runners.
           cmake -DCUDAWRAPPERS_BUILD_TESTING=True \
             -DCUDAWRAPPERS_COMPONENTS='cu;cufft;nvml;nvrtc' \
-            -DCMAKE_CATCH_DISCOVER_TESTS_DISCOVERY_MODE=PRE_TEST \
             -S . -B build -DCMAKE_INSTALL_PREFIX=install
           cmake --build build -j
           cmake --install build
