@@ -50,8 +50,9 @@ TEST_CASE("nvrtc::detail candidate lookup prefers CUDA_HOME", "[loader]") {
 #if defined(CUDA_VERSION)
   // The loader adds a candidate for the compile-time CUDA major version so
   // future CUDA releases load without code changes.
-  CHECK(nvrtc::detail::cudaMajorVersion() ==
-        std::to_string(CUDA_VERSION / 1000));
+  const auto versioned = nvrtc::detail::cudaMajorSonames({"libnvrtc.so"});
+  REQUIRE(versioned.size() == 1);
+  CHECK(versioned[0] == "libnvrtc.so." + std::to_string(CUDA_VERSION / 1000));
 #endif
 
   if (oldHome) {

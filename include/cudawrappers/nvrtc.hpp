@@ -98,12 +98,18 @@ inline std::vector<std::string> cudaRuntimeLibCandidates(
   return candidates;
 }
 
-// CUDA major version this header was compiled against (CUDA 13.x -> "13"),
-// so new CUDA majors load automatically. Empty when CUDA_VERSION is
-// unavailable (HIP builds without cuda.h).
-inline std::string cudaMajorVersion() {
+// Adds a candidate per base soname with the CUDA major version of this
+// header appended (CUDA 13.x: "libnvrtc.so" -> "libnvrtc.so.13"), so new
+// CUDA majors load automatically. Empty without CUDA_VERSION (HIP builds
+// without cuda.h).
+inline std::vector<std::string> cudaMajorSonames(
+    const std::vector<std::string> &bases) {
 #if defined(CUDA_VERSION)
-  return std::to_string(CUDA_VERSION / 1000);
+  const std::string major = "." + std::to_string(CUDA_VERSION / 1000);
+  std::vector<std::string> versioned;
+  versioned.reserve(bases.size());
+  for (const std::string &base : bases) versioned.push_back(base + major);
+  return versioned;
 #else
   return {};
 #endif
@@ -112,8 +118,8 @@ inline std::string cudaMajorVersion() {
 // Load the NVRTC builtins library, required by libnvrtc on some systems.
 inline void loadNvrtcBuiltins() {
   std::vector<std::string> names{"libnvrtc-builtins.so"};
-  const std::string major = cudaMajorVersion();
-  if (!major.empty()) names.push_back("libnvrtc-builtins.so." + major);
+  const auto versioned = cudaMajorSonames(names);
+  names.insert(names.end(), versioned.begin(), versioned.end());
   names.insert(names.end(),
                {"libnvrtc-builtins.so.13", "libnvrtc-builtins.so.12"});
   const auto candidates = cudaRuntimeLibCandidates(names);
@@ -210,8 +216,8 @@ inline const RtcApi &RtcApi::get(Backend backend) {
       } else {
         loadNvrtcBuiltins();
         std::vector<std::string> names{"libnvrtc.so"};
-        const std::string major = cudaMajorVersion();
-        if (!major.empty()) names.push_back("libnvrtc.so." + major);
+        const auto versioned = cudaMajorSonames(names);
+        names.insert(names.end(), versioned.begin(), versioned.end());
         names.insert(names.end(),
                      {"libnvrtc.so.13", "libnvrtc.so.12", "libnvrtc.so.11"});
         for (const std::string &name : cudaRuntimeLibCandidates(names)) {
