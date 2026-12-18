@@ -24,6 +24,9 @@ project adheres to [Semantic Versioning](http://semver.org/).
 - Invalid `cu::DeviceMemory` arguments now throw
   `cu::Error(CUDA_ERROR_INVALID_VALUE)`.
 
+- Load `libnvrtc` from an absolute path resolved from `CUDA_HOME`/`CUDA_PATH`,
+  falling back to the bare soname.
+
 ## [1.1.0] - 2026-11-25
 
 ### Added
