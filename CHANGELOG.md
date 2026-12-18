@@ -3,6 +3,30 @@
 All notable changes to this project will be documented in this file. This
 project adheres to [Semantic Versioning](http://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- Refactor CUDA and HIP backend loading to use `constexpr` symbol tables, a
+  typed `dlsym` helper, and brace initialization.
+- The CUDA driver API constants for the headerless build path are generated from
+  `cuda.h` by `tools/gen_cudawrappers_constants.py` into
+  `cudawrappers_constants.hpp` instead of hand-mirrored in `cu.hpp`. CI
+  regenerates the header and fails on drift.
+
+### Fixed
+
+- Restore freeing of `cu::DeviceMemory` owned by the allocating constructor.
+
+- Fix CUDA 13 CCCL discovery in `nvrtc::findIncludePaths()` adds `include/cccl`
+  when CMake omits it, so NVRTC can find `<cuda/pipeline>`.
+
+- Invalid `cu::DeviceMemory` arguments now throw
+  `cu::Error(CUDA_ERROR_INVALID_VALUE)`.
+
+- Load `libnvrtc` from an absolute path resolved from `CUDA_HOME`/`CUDA_PATH`,
+  falling back to the bare soname.
+
 ## [1.1.0] - 2026-11-25
 
 ### Added
