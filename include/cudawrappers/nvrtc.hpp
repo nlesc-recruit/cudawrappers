@@ -73,7 +73,7 @@ inline std::vector<std::string> getCudaCcclIncludePath(
 }
 
 // Build dlopen candidates for a CUDA runtime library. Absolute paths from
-// CUDA_HOME (or CUDA_PATH as fallback) come first, bare sonames last. The
+// CUDA_HOME (or CUDA_PATH as fallback) come first, bare '.so' names last. The
 // absolute path keeps dlpi_name meaningful for consumers that walk
 // dl_iterate_phdr to recover CUDA's include directory (e.g. libtcc's
 // findNVRTCincludePath); a bare-name dlopen produces a pathless entry and the
@@ -98,12 +98,12 @@ inline std::vector<std::string> cudaRuntimeLibCandidates(
   return candidates;
 }
 
-// Soname version suffix for the CUDA major version this header was compiled
-// against (CUDA 13.x -> ".13"), so new CUDA majors load automatically.
-// Empty when CUDA_VERSION is unavailable (HIP builds without cuda.h).
-inline std::string cudaMajorVersionSuffix() {
+// CUDA major version this header was compiled against (CUDA 13.x -> "13"),
+// so new CUDA majors load automatically. Empty when CUDA_VERSION is
+// unavailable (HIP builds without cuda.h).
+inline std::string cudaMajorVersion() {
 #if defined(CUDA_VERSION)
-  return "." + std::to_string(CUDA_VERSION / 1000);
+  return std::to_string(CUDA_VERSION / 1000);
 #else
   return {};
 #endif
@@ -112,8 +112,8 @@ inline std::string cudaMajorVersionSuffix() {
 // Load the NVRTC builtins library, required by libnvrtc on some systems.
 inline void loadNvrtcBuiltins() {
   std::vector<std::string> names{"libnvrtc-builtins.so"};
-  const std::string major = cudaMajorVersionSuffix();
-  if (!major.empty()) names.push_back("libnvrtc-builtins.so" + major);
+  const std::string major = cudaMajorVersion();
+  if (!major.empty()) names.push_back("libnvrtc-builtins.so." + major);
   names.insert(names.end(),
                {"libnvrtc-builtins.so.13", "libnvrtc-builtins.so.12"});
   const auto candidates = cudaRuntimeLibCandidates(names);
@@ -210,8 +210,8 @@ inline const RtcApi &RtcApi::get(Backend backend) {
       } else {
         loadNvrtcBuiltins();
         std::vector<std::string> names{"libnvrtc.so"};
-        const std::string major = cudaMajorVersionSuffix();
-        if (!major.empty()) names.push_back("libnvrtc.so" + major);
+        const std::string major = cudaMajorVersion();
+        if (!major.empty()) names.push_back("libnvrtc.so." + major);
         names.insert(names.end(),
                      {"libnvrtc.so.13", "libnvrtc.so.12", "libnvrtc.so.11"});
         for (const std::string &name : cudaRuntimeLibCandidates(names)) {
