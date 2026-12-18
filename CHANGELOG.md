@@ -16,6 +16,10 @@ project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixed
 
+- Test executables are enumerated by `ctest` instead of at build time, so
+  building the `nvml` tests no longer requires the NVIDIA driver's
+  `libnvidia-ml.so.1` to be present on the build machine.
+
 - Restore freeing of `cu::DeviceMemory` owned by the allocating constructor.
 
 - Fix CUDA 13 CCCL discovery in `nvrtc::findIncludePaths()` adds `include/cccl`
