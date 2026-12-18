@@ -41,7 +41,6 @@ jobs:
       - name: Build in CUDA mode
         shell: bash -el {0}
         run: |
-          # Listing GPU tests can require driver libraries unavailable on build runners.
           cmake -DCUDAWRAPPERS_BUILD_TESTING=True \
             -DCUDAWRAPPERS_COMPONENTS='cu;cufft;nvml;nvrtc' \
             -S . -B build -DCMAKE_INSTALL_PREFIX=install
