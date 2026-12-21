@@ -18,7 +18,7 @@ project adheres to [Semantic Versioning](http://semver.org/).
 
 - Test executables are enumerated by `ctest` instead of at build time, so
   building the `nvml` tests no longer requires the NVIDIA driver's
-  `libnvidia-ml.so.1` to be present on the build machine.
+  `libnvidia-ml.so.1` to be present.
 
 - Restore freeing of `cu::DeviceMemory` owned by the allocating constructor.
 
