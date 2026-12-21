@@ -37,7 +37,8 @@ if(CUDAWRAPPERS_BACKEND_ALL)
     if(component STREQUAL "nvml")
       # test_nvml links the NVML stubs, whose soname (libnvidia-ml.so.1) only
       # exists with the NVIDIA driver installed. Enumerate its test cases when
-      # ctest runs, so building the tests does not require the driver to be present.
+      # ctest runs, so building the tests does not require the driver to be
+      # present.
       catch_discover_tests(${TEST_NAME} DISCOVERY_MODE PRE_TEST)
     else()
       catch_discover_tests(${TEST_NAME})
