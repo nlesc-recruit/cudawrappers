@@ -3,6 +3,28 @@
 All notable changes to this project will be documented in this file. This
 project adheres to [Semantic Versioning](http://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Added `nvml::Device::{getTemperature, getUtilizationRates, getMemoryInfo}` and
+  static `nvml::Device::{getDriverVersion, getNvmlVersion}`
+- Added `nvtx::ThreadRange` RAII range marker and `nvtx::mark`
+- Added `MemPool` class wrapping CUDA memory pools (create, access,
+  import/export, `allocFromPoolAsync`)
+- Added `DeviceMemory` virtual memory management statics and members
+  (`addressReserve`, `map`, `setAccess`, granularity and range attributes,
+  shareable handle import/export)
+- Added stream capture (`beginCapture`, `endCapture`, `beginCaptureToGraph`,
+  `updateCaptureDependencies`, `isCapturing`), stream value operations
+  (`waitValue64`, `writeValue64`), stream queries (`getFlags`, `getPriority`,
+  `getStreamId`) and `Stream::memcpyDtoDAsync`
+- Added primary context operations on `Device`, `Context::getFlags`,
+  `Context::setFlags`, `Context::getExecAffinity`,
+  `Context::resetPersistingL2Cache`, `Device::getStreamPriorityRange`, occupancy
+  queries on `Function`, free `pointerGetAttribute` and `pointerGetAttributes`,
+  and `memGetHandleForAddressRange`
+
 ## [1.1.0] - 2026-11-25
 
 ### Added
