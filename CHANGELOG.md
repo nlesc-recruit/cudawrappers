@@ -3,6 +3,14 @@
 All notable changes to this project will be documented in this file. This
 project adheres to [Semantic Versioning](http://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Added `nvml::Device::{getTemperature, getUtilizationRates, getMemoryInfo}` and
+  static `nvml::Device::{getDriverVersion, getNvmlVersion}`
+- Added `nvtx::ThreadRange` RAII range marker and `nvtx::mark`
+
 ## [1.1.0] - 2026-11-25
 
 ### Added
