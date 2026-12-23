@@ -21,9 +21,9 @@ project adheres to [Semantic Versioning](http://semver.org/).
   `getStreamId`) and `Stream::memcpyDtoDAsync`
 - Added primary context operations on `Device`, `Context::getFlags`,
   `Context::setFlags`, `Context::getExecAffinity`,
-  `Context::resetPersistingL2Cache`, `Device::getStreamPriorityRange`,
-  occupancy queries on `Function`, free `pointerGetAttribute` and
-  `pointerGetAttributes`, and `memGetHandleForAddressRange`
+  `Context::resetPersistingL2Cache`, `Device::getStreamPriorityRange`, occupancy
+  queries on `Function`, free `pointerGetAttribute` and `pointerGetAttributes`,
+  and `memGetHandleForAddressRange`
 
 ## [1.1.0] - 2026-11-25
 
