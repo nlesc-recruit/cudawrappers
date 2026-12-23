@@ -394,7 +394,6 @@ class Device : public Wrapper<CUdevice> {
 
   int getOrdinal() const { return _ordinal; }
 
-  static void getStreamPriorityRange(int &leastPriority, int &greatestPriority);
   Context primaryContext() const;
   void primaryContextRelease() const;
   void primaryContextReset() const;
@@ -554,6 +553,7 @@ class Context : public Wrapper<CUcontext> {
   void getExecAffinity(CUexecAffinityParam *pExecAffinity,
                        CUexecAffinityType type) const;
   void resetPersistingL2Cache() const;
+  void getStreamPriorityRange(int &leastPriority, int &greatestPriority) const;
 
  private:
 #if defined(__HIP__)
@@ -606,17 +606,19 @@ class MemPool : public Wrapper<void *> {
   explicit MemPool(const Device &device);
   explicit MemPool(CUmemoryPool pool);
   ~MemPool() = default;
-  void setAttribute(int attr, const void *value);
-  void getAttribute(int attr, void *value) const;
+  void setAttribute(CUmemPool_attribute attr, const void *value);
+  void getAttribute(CUmemPool_attribute attr, void *value) const;
   CUdeviceptr allocFromPoolAsync(size_t size, const Stream &stream);
   void trimTo(size_t minBytesToKeep) const;
   void setAccess(const CUmemAccessDesc *map, size_t count);
-  unsigned int getAccess(const CUmemLocation &location) const;
-  void exportToShareableHandle(void *handle, int handleType,
+  CUmemAccess_flags getAccess(const CUmemLocation &location) const;
+  void exportToShareableHandle(void *handle,
+                               CUmemAllocationHandleType handleType,
                                unsigned long long flags = 0) const;
   void exportPointer(CUmemPoolPtrExportData &shareData, CUdeviceptr ptr) const;
   CUdeviceptr importPointer(const CUmemPoolPtrExportData &shareData);
-  static MemPool importFromShareableHandle(void *handle, int handleType,
+  static MemPool importFromShareableHandle(void *handle,
+                                           CUmemAllocationHandleType handleType,
                                            unsigned long long flags = 0);
   operator CUmemoryPool() const { return static_cast<CUmemoryPool>(_obj); }
 
@@ -903,14 +905,14 @@ class DeviceMemory : public Wrapper<CUdeviceptr> {
 
   size_t size() const { return _size; }
 
-  void getHandleForAddressRange(void *handle, int handleType,
+  void getHandleForAddressRange(void *handle, CUmemRangeHandleType handleType,
                                 unsigned long long flags = 0) const;
   static void exportToShareableHandle(void *shareableHandle,
                                       CUmemGenericAllocationHandle handle,
-                                      int handleType,
+                                      CUmemAllocationHandleType handleType,
                                       unsigned long long flags = 0);
-  static CUmemGenericAllocationHandle importFromShareableHandle(void *osHandle,
-                                                                int handleType);
+  static CUmemGenericAllocationHandle importFromShareableHandle(
+      void *osHandle, CUmemAllocationHandleType handleType);
   static void release(CUmemGenericAllocationHandle handle);
   static DeviceMemory addressReserve(size_t size, size_t alignment,
                                      CUdeviceptr address = 0,
@@ -919,7 +921,7 @@ class DeviceMemory : public Wrapper<CUdeviceptr> {
   void map(size_t size, size_t offset, CUmemGenericAllocationHandle handle,
            unsigned long long flags = 0);
   static void unmap(CUdeviceptr address, size_t size);
-  void setAccess(const CUmemAccessDesc *desc, size_t count);
+  void setAccess(size_t size, const CUmemAccessDesc *accessDesc, size_t count);
   static unsigned long long getAccess(const CUmemLocation *location,
                                       CUdeviceptr address);
   static void allocationGranularity(size_t &granularity,
@@ -1471,19 +1473,17 @@ class Stream : public Wrapper<CUstream> {
   void writeValue32(CUdeviceptr addr, cuuint32_t value, unsigned flags) {
     checkCudaCall(cuStreamWriteValue32(_obj, addr, value, flags));
   }
-  void memcpyDtoDAsync(DeviceMemory &dst, const DeviceMemory &src, size_t size);
-  void beginCapture(unsigned int flags = 0);  // CU_STREAM_CAPTURE_MODE_GLOBAL
+  void beginCapture(CUstreamCaptureMode mode = CU_STREAM_CAPTURE_MODE_GLOBAL);
   CUgraph endCapture();
-  bool isCapturing() const;
+  CUstreamCaptureStatus isCapturing() const;
   unsigned int getFlags() const;
   int getPriority() const;
-  void waitValue64(CUdeviceptr address, unsigned long long value,
-                   unsigned int flags);
-  void writeValue64(CUdeviceptr address, unsigned long long value,
-                    unsigned int flags);
+  void waitValue64(CUdeviceptr addr, cuuint64_t value, unsigned flags) const;
+  void writeValue64(CUdeviceptr addr, cuuint64_t value, unsigned flags);
   void attachMemAsync(CUdeviceptr address, size_t length = 0,
                       unsigned int flags = 0);
-  void beginCaptureToGraph(Graph &graph, unsigned int flags = 0);
+  void beginCaptureToGraph(
+      Graph &graph, CUstreamCaptureMode mode = CU_STREAM_CAPTURE_MODE_GLOBAL);
   void updateCaptureDependencies(CUgraphNode *dependencies,
                                  size_t numDependencies,
                                  unsigned int flags = 0);
@@ -1549,29 +1549,26 @@ inline void Event::record(Stream &stream, unsigned int flags) {
 // --- CUDA driver API additions (split from amd-port) ---
 
 inline void memGetHandleForAddressRange(void *handle, CUdeviceptr dptr,
-                                        size_t size, int handleType,
+                                        size_t size,
+                                        CUmemRangeHandleType handleType,
                                         unsigned long long flags) {
-  checkCudaCall(cuMemGetHandleForAddressRange(
-      handle, dptr, size, static_cast<CUmemRangeHandleType>(handleType),
-      flags));
+  checkCudaCall(
+      cuMemGetHandleForAddressRange(handle, dptr, size, handleType, flags));
 }
 
-inline CUdeviceptr pointerGetAttribute(CUpointer_attribute attribute,
-                                       CUdeviceptr ptr) {
-  CUdeviceptr value{};
-  checkCudaCall(cuPointerGetAttribute(&value, attribute, ptr));
-  return value;
+inline void pointerGetAttribute(void *data, CUpointer_attribute attribute,
+                                CUdeviceptr ptr) {
+  checkCudaCall(cuPointerGetAttribute(data, attribute, ptr));
 }
 
 inline void pointerGetAttributes(unsigned int numAttributes,
-                                 const CUpointer_attribute *attributes,
-                                 void **data, CUdeviceptr ptr) {
-  checkCudaCall(cuPointerGetAttributes(
-      numAttributes, const_cast<CUpointer_attribute *>(attributes), data, ptr));
+                                 CUpointer_attribute *attributes, void **data,
+                                 CUdeviceptr ptr) {
+  checkCudaCall(cuPointerGetAttributes(numAttributes, attributes, data, ptr));
 }
 
-inline void Device::getStreamPriorityRange(int &leastPriority,
-                                           int &greatestPriority) {
+inline void Context::getStreamPriorityRange(int &leastPriority,
+                                            int &greatestPriority) const {
   checkCudaCall(cuCtxGetStreamPriorityRange(&leastPriority, &greatestPriority));
 }
 
@@ -1639,25 +1636,23 @@ inline size_t Function::occupancyAvailableDynamicSMemPerBlock(
 }
 
 inline void DeviceMemory::getHandleForAddressRange(
-    void *handle, int handleType, unsigned long long flags) const {
-  checkCudaCall(cuMemGetHandleForAddressRange(
-      handle, _obj, _size, static_cast<CUmemRangeHandleType>(handleType),
-      flags));
+    void *handle, CUmemRangeHandleType handleType,
+    unsigned long long flags) const {
+  checkCudaCall(
+      cuMemGetHandleForAddressRange(handle, _obj, _size, handleType, flags));
 }
 
 inline void DeviceMemory::exportToShareableHandle(
-    void *shareableHandle, CUmemGenericAllocationHandle handle, int handleType,
-    unsigned long long flags) {
-  checkCudaCall(cuMemExportToShareableHandle(
-      shareableHandle, handle,
-      static_cast<CUmemAllocationHandleType>(handleType), flags));
+    void *shareableHandle, CUmemGenericAllocationHandle handle,
+    CUmemAllocationHandleType handleType, unsigned long long flags) {
+  checkCudaCall(
+      cuMemExportToShareableHandle(shareableHandle, handle, handleType, flags));
 }
 
 inline CUmemGenericAllocationHandle DeviceMemory::importFromShareableHandle(
-    void *osHandle, int handleType) {
+    void *osHandle, CUmemAllocationHandleType handleType) {
   CUmemGenericAllocationHandle handle{};
-  checkCudaCall(cuMemImportFromShareableHandle(
-      &handle, osHandle, static_cast<CUmemAllocationHandleType>(handleType)));
+  checkCudaCall(cuMemImportFromShareableHandle(&handle, osHandle, handleType));
   return handle;
 }
 
@@ -1687,8 +1682,10 @@ inline void DeviceMemory::unmap(CUdeviceptr address, size_t size) {
   checkCudaCall(cuMemUnmap(address, size));
 }
 
-inline void DeviceMemory::setAccess(const CUmemAccessDesc *desc, size_t count) {
-  checkCudaCall(cuMemSetAccess(_obj, count, desc, count));
+inline void DeviceMemory::setAccess(size_t size,
+                                    const CUmemAccessDesc *accessDesc,
+                                    size_t count) {
+  checkCudaCall(cuMemSetAccess(_obj, size, accessDesc, count));
 }
 
 inline unsigned long long DeviceMemory::getAccess(const CUmemLocation *location,
@@ -1737,16 +1734,14 @@ inline MemPool::MemPool(CUmemoryPool pool) {
   _obj = reinterpret_cast<void *>(pool);
 }
 
-inline void MemPool::setAttribute(int attr, const void *value) {
-  checkCudaCall(cuMemPoolSetAttribute(static_cast<CUmemoryPool>(_obj),
-                                      static_cast<CUmemPool_attribute>(attr),
+inline void MemPool::setAttribute(CUmemPool_attribute attr, const void *value) {
+  checkCudaCall(cuMemPoolSetAttribute(static_cast<CUmemoryPool>(_obj), attr,
                                       const_cast<void *>(value)));
 }
 
-inline void MemPool::getAttribute(int attr, void *value) const {
-  checkCudaCall(cuMemPoolGetAttribute(static_cast<CUmemoryPool>(_obj),
-                                      static_cast<CUmemPool_attribute>(attr),
-                                      value));
+inline void MemPool::getAttribute(CUmemPool_attribute attr, void *value) const {
+  checkCudaCall(
+      cuMemPoolGetAttribute(static_cast<CUmemoryPool>(_obj), attr, value));
 }
 
 inline CUdeviceptr MemPool::allocFromPoolAsync(size_t size,
@@ -1768,18 +1763,19 @@ inline void MemPool::setAccess(const CUmemAccessDesc *map, size_t count) {
       cuMemPoolSetAccess(static_cast<CUmemoryPool>(_obj), map, count));
 }
 
-inline unsigned int MemPool::getAccess(const CUmemLocation &location) const {
+inline CUmemAccess_flags MemPool::getAccess(
+    const CUmemLocation &location) const {
   CUmemAccess_flags flags{};
   checkCudaCall(cuMemPoolGetAccess(&flags, static_cast<CUmemoryPool>(_obj),
                                    const_cast<CUmemLocation *>(&location)));
-  return static_cast<unsigned int>(flags);
+  return flags;
 }
 
-inline void MemPool::exportToShareableHandle(void *handle, int handleType,
-                                             unsigned long long flags) const {
+inline void MemPool::exportToShareableHandle(
+    void *handle, CUmemAllocationHandleType handleType,
+    unsigned long long flags) const {
   checkCudaCall(cuMemPoolExportToShareableHandle(
-      handle, static_cast<CUmemoryPool>(_obj),
-      static_cast<CUmemAllocationHandleType>(handleType), flags));
+      handle, static_cast<CUmemoryPool>(_obj), handleType, flags));
 }
 
 inline void MemPool::exportPointer(CUmemPoolPtrExportData &shareData,
@@ -1796,23 +1792,17 @@ inline CUdeviceptr MemPool::importPointer(
   return ptr;
 }
 
-inline MemPool MemPool::importFromShareableHandle(void *handle, int handleType,
-                                                  unsigned long long flags) {
+inline MemPool MemPool::importFromShareableHandle(
+    void *handle, CUmemAllocationHandleType handleType,
+    unsigned long long flags) {
   CUmemoryPool pool{};
-  checkCudaCall(cuMemPoolImportFromShareableHandle(
-      &pool, handle, static_cast<CUmemAllocationHandleType>(handleType),
-      flags));
+  checkCudaCall(
+      cuMemPoolImportFromShareableHandle(&pool, handle, handleType, flags));
   return MemPool(pool);
 }
 
-inline void Stream::memcpyDtoDAsync(DeviceMemory &dst, const DeviceMemory &src,
-                                    size_t size) {
-  checkCudaCall(cuMemcpyAsync(dst, src, size, _obj));
-}
-
-inline void Stream::beginCapture(unsigned int flags) {
-  checkCudaCall(
-      cuStreamBeginCapture(_obj, static_cast<CUstreamCaptureMode>(flags)));
+inline void Stream::beginCapture(CUstreamCaptureMode mode) {
+  checkCudaCall(cuStreamBeginCapture(_obj, mode));
 }
 
 inline CUgraph Stream::endCapture() {
@@ -1821,11 +1811,10 @@ inline CUgraph Stream::endCapture() {
   return graph;
 }
 
-inline bool Stream::isCapturing() const {
+inline CUstreamCaptureStatus Stream::isCapturing() const {
   CUstreamCaptureStatus status{};
-  int result = cuStreamIsCapturing(_obj, &status);
-  if (result != 0) return false;
-  return status != CU_STREAM_CAPTURE_STATUS_NONE;
+  checkCudaCall(cuStreamIsCapturing(_obj, &status));
+  return status;
 }
 
 inline unsigned int Stream::getFlags() const {
@@ -1840,14 +1829,14 @@ inline int Stream::getPriority() const {
   return priority;
 }
 
-inline void Stream::waitValue64(CUdeviceptr address, unsigned long long value,
-                                unsigned int flags) {
-  checkCudaCall(cuStreamWaitValue64(_obj, address, value, flags));
+inline void Stream::waitValue64(CUdeviceptr addr, cuuint64_t value,
+                                unsigned flags) const {
+  checkCudaCall(cuStreamWaitValue64(_obj, addr, value, flags));
 }
 
-inline void Stream::writeValue64(CUdeviceptr address, unsigned long long value,
-                                 unsigned int flags) {
-  checkCudaCall(cuStreamWriteValue64(_obj, address, value, flags));
+inline void Stream::writeValue64(CUdeviceptr addr, cuuint64_t value,
+                                 unsigned flags) {
+  checkCudaCall(cuStreamWriteValue64(_obj, addr, value, flags));
 }
 
 inline void Stream::attachMemAsync(CUdeviceptr address, size_t length,
@@ -1855,10 +1844,10 @@ inline void Stream::attachMemAsync(CUdeviceptr address, size_t length,
   checkCudaCall(cuStreamAttachMemAsync(_obj, address, length, flags));
 }
 
-inline void Stream::beginCaptureToGraph(Graph &graph, unsigned int flags) {
-  checkCudaCall(cuStreamBeginCaptureToGraph(
-      _obj, static_cast<CUgraph>(graph), nullptr, nullptr, 0,
-      static_cast<CUstreamCaptureMode>(flags)));
+inline void Stream::beginCaptureToGraph(Graph &graph,
+                                        CUstreamCaptureMode mode) {
+  checkCudaCall(cuStreamBeginCaptureToGraph(_obj, static_cast<CUgraph>(graph),
+                                            nullptr, nullptr, 0, mode));
 }
 
 inline void Stream::updateCaptureDependencies(CUgraphNode *dependencies,

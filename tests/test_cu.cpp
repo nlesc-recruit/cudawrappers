@@ -572,8 +572,8 @@ TEST_CASE("Pointer: pointerGetAttribute", "[pointer]") {
   cu::DeviceMemory devMem(static_cast<size_t>(1024));
   CUdeviceptr ptr = static_cast<CUdeviceptr>(devMem);
   try {
-    CUdeviceptr base =
-        cu::pointerGetAttribute(CU_POINTER_ATTRIBUTE_RANGE_START_ADDR, ptr);
+    CUdeviceptr base{};
+    cu::pointerGetAttribute(&base, CU_POINTER_ATTRIBUTE_RANGE_START_ADDR, ptr);
     CHECK(base > 0);
   } catch (const std::exception& e) {
     WARN("pointerGetAttribute failed: " << e.what());
@@ -596,7 +596,7 @@ TEST_CASE("Pointer: pointerGetAttributes", "[pointer]") {
   CHECK(memType != 0);
 }
 
-TEST_CASE("Device: getStreamPriorityRange", "[device][stream]") {
+TEST_CASE("Context: getStreamPriorityRange", "[context][stream]") {
   cu::init();
   cu::Device dev(0);
   cu::Context context(CU_CTX_SCHED_BLOCKING_SYNC, dev);
@@ -604,7 +604,7 @@ TEST_CASE("Device: getStreamPriorityRange", "[device][stream]") {
 
   int leastPriority{};
   int greatestPriority{};
-  cu::Device::getStreamPriorityRange(leastPriority, greatestPriority);
+  context.getStreamPriorityRange(leastPriority, greatestPriority);
   CHECK(leastPriority >= greatestPriority);
 }
 
@@ -640,8 +640,7 @@ TEST_CASE("Stream: isCapturing", "[stream]") {
   context.setCurrent();
 
   cu::Stream stream(CU_STREAM_DEFAULT);
-  bool capturing = stream.isCapturing();
-  CHECK_FALSE(capturing);
+  CHECK(stream.isCapturing() == CU_STREAM_CAPTURE_STATUS_NONE);
   stream.synchronize();
 }
 
@@ -655,7 +654,7 @@ TEST_CASE("Stream: beginCapture and endCapture", "[stream]") {
   cu::DeviceMemory devMem(static_cast<size_t>(1024));
 
   stream.beginCapture();
-  CHECK(stream.isCapturing());
+  CHECK(stream.isCapturing() == CU_STREAM_CAPTURE_STATUS_ACTIVE);
 
   CUdeviceptr ptr = static_cast<CUdeviceptr>(devMem);
   int zero = 0;
