@@ -563,6 +563,8 @@ TEST_CASE("Test cu::Stream", "[stream]") {
   }
 }
 
+#if !defined(__HIP__)
+
 TEST_CASE("Pointer: pointerGetAttribute", "[pointer]") {
   cu::init();
   cu::Device dev(0);
@@ -848,3 +850,5 @@ TEST_CASE("DeviceMemory: getAccess", "[memory][vmm]") {
     WARN("getAccess on non-VMM memory: " << e.what());
   }
 }
+
+#endif  // !defined(__HIP__)

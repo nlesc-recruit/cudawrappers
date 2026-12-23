@@ -394,11 +394,13 @@ class Device : public Wrapper<CUdevice> {
 
   int getOrdinal() const { return _ordinal; }
 
+#if !defined(__HIP__)
   Context primaryContext() const;
   void primaryContextRelease() const;
   void primaryContextReset() const;
   unsigned int primaryContextGetFlags(int &active) const;
   void primaryContextSetFlags(unsigned int flags) const;
+#endif
 
  private:
   int _ordinal;
@@ -428,6 +430,7 @@ class Context : public Wrapper<CUcontext> {
 #endif
   }
 
+  // cppcheck-suppress noExplicitConstructor
   Context(CUcontext context) : Wrapper<CUcontext>(context) {}
 
   unsigned getApiVersion() const {
@@ -548,12 +551,14 @@ class Context : public Wrapper<CUcontext> {
 #endif
   }
 
+#if !defined(__HIP__)
   unsigned int getFlags() const;
   void setFlags(unsigned int flags) const;
   void getExecAffinity(CUexecAffinityParam *pExecAffinity,
                        CUexecAffinityType type) const;
   void resetPersistingL2Cache() const;
   void getStreamPriorityRange(int &leastPriority, int &greatestPriority) const;
+#endif
 
  private:
 #if defined(__HIP__)
@@ -601,6 +606,7 @@ class UnmanagedMemory : public HostMemory {
   }
 };
 
+#if !defined(__HIP__)
 class MemPool : public Wrapper<void *> {
  public:
   explicit MemPool(const Device &device);
@@ -621,10 +627,8 @@ class MemPool : public Wrapper<void *> {
                                            CUmemAllocationHandleType handleType,
                                            unsigned long long flags = 0);
   operator CUmemoryPool() const { return static_cast<CUmemoryPool>(_obj); }
-
- private:
-  std::shared_ptr<void *> manager;
 };
+#endif
 
 class Array : public Wrapper<CUarray> {
  public:
@@ -730,7 +734,7 @@ class Function : public Wrapper<CUfunction> {
     checkCudaCall(cuModuleGetFunction(&_obj, module, name));
   }
 
-  explicit Function(CUfunction &function) : Wrapper(function) {}
+  explicit Function(CUfunction &function) : Wrapper(function), _name("") {}
 
 #if defined(__HIP__)
   int getAttribute(hipFunction_attribute attribute) const {
@@ -764,12 +768,14 @@ class Function : public Wrapper<CUfunction> {
 
   const char *name() const { return _name; }
 
+#if !defined(__HIP__)
   int occupancyMaxActiveBlocksPerMultiprocessorWithFlags(int blockSize,
                                                          size_t dynamicSMemSize,
                                                          unsigned int flags);
   size_t occupancyAvailableDynamicSMemPerBlock(int numBlocks,
                                                int blockSize) const;
   void setSharedMemConfig(CUsharedconfig config);
+#endif
 
  private:
   const char *_name;
@@ -827,12 +833,13 @@ class DeviceMemory : public Wrapper<CUdeviceptr> {
                                            });
   }
 
-  explicit DeviceMemory(CUdeviceptr ptr) : Wrapper(ptr) {}
+  explicit DeviceMemory(CUdeviceptr ptr) : Wrapper(ptr), _size(0) {}
 
   explicit DeviceMemory(CUdeviceptr ptr, size_t size)
       : Wrapper(ptr), _size(size) {}
 
-  explicit DeviceMemory(const HostMemory &hostMemory) {
+  explicit DeviceMemory(const HostMemory &hostMemory)
+      : _size(hostMemory.size()) {
     checkCudaCall(cuMemHostGetDevicePointer(&_obj, hostMemory, 0));
   }
 
@@ -905,6 +912,7 @@ class DeviceMemory : public Wrapper<CUdeviceptr> {
 
   size_t size() const { return _size; }
 
+#if !defined(__HIP__)
   void getHandleForAddressRange(void *handle, CUmemRangeHandleType handleType,
                                 unsigned long long flags = 0) const;
   static void exportToShareableHandle(void *shareableHandle,
@@ -932,6 +940,7 @@ class DeviceMemory : public Wrapper<CUdeviceptr> {
   void getRangeAttributes(void **data, size_t *dataSizes,
                           CUmem_range_attribute *attributes,
                           size_t numAttributes, size_t count) const;
+#endif
 
  private:
   size_t _size;
@@ -942,6 +951,7 @@ constexpr unsigned int CU_GRAPH_DEFAULT = 0;
 class GraphNode : public Wrapper<CUgraphNode> {
  public:
   GraphNode() = default;
+  // cppcheck-suppress noExplicitConstructor
   GraphNode(CUgraphNode &node) : Wrapper(node) {};
 
   CUgraphNode *getNode() { return &_obj; };
@@ -1151,7 +1161,7 @@ class Graph : public Wrapper<CUgraph> {
   }
 
   void debugDotPrint(
-      std::string path,
+      const std::string &path,
       CUgraphDebugDot_flags flags =
           CUgraphDebugDot_flags::CU_GRAPH_DEBUG_DOT_FLAGS_VERBOSE) {
     checkCudaCall(cuGraphDebugDotPrint(_obj, path.c_str(), flags));
@@ -1232,7 +1242,7 @@ class Stream : public Wrapper<CUstream> {
 #endif
   }
 
-  void memcpyHtoD2DAsync(DeviceMemory &devPtr, size_t dpitch,
+  void memcpyHtoD2DAsync(const DeviceMemory &devPtr, size_t dpitch,
                          const void *hostPtr, size_t spitch, size_t width,
                          size_t height) {
 #if defined(__HIP__)
@@ -1473,6 +1483,7 @@ class Stream : public Wrapper<CUstream> {
   void writeValue32(CUdeviceptr addr, cuuint32_t value, unsigned flags) {
     checkCudaCall(cuStreamWriteValue32(_obj, addr, value, flags));
   }
+#if !defined(__HIP__)
   void beginCapture(CUstreamCaptureMode mode = CU_STREAM_CAPTURE_MODE_GLOBAL);
   CUgraph endCapture();
   CUstreamCaptureStatus isCapturing() const;
@@ -1488,6 +1499,7 @@ class Stream : public Wrapper<CUstream> {
                                  size_t numDependencies,
                                  unsigned int flags = 0);
   unsigned long long getStreamId() const;
+#endif
 };
 
 #if !defined(__HIP__)
@@ -1545,6 +1557,8 @@ inline void Event::record(Stream &stream) {
 inline void Event::record(Stream &stream, unsigned int flags) {
   checkCudaCall(cuEventRecordWithFlags(_obj, stream._obj, flags));
 }
+
+#if !defined(__HIP__)
 
 // --- CUDA driver API additions (split from amd-port) ---
 
@@ -1853,8 +1867,13 @@ inline void Stream::beginCaptureToGraph(Graph &graph,
 inline void Stream::updateCaptureDependencies(CUgraphNode *dependencies,
                                               size_t numDependencies,
                                               unsigned int flags) {
+#if CUDA_VERSION >= 13000
   checkCudaCall(cuStreamUpdateCaptureDependencies(_obj, dependencies, nullptr,
                                                   numDependencies, flags));
+#else
+  checkCudaCall(cuStreamUpdateCaptureDependencies(_obj, dependencies,
+                                                  numDependencies, flags));
+#endif
 }
 
 inline unsigned long long Stream::getStreamId() const {
@@ -1862,6 +1881,8 @@ inline unsigned long long Stream::getStreamId() const {
   checkCudaCall(cuStreamGetId(_obj, &streamId));
   return streamId;
 }
+
+#endif  // !defined(__HIP__)
 
 }  // namespace cu
 
