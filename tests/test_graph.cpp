@@ -44,9 +44,9 @@ TEST_CASE("Test cu::Graph", "[graph]") {
     graph.addHostNode(node2, {node1}, node_params);
 
     cu::GraphExec graph_exec(graph);
-    cu::Stream stream;
-    stream.graphLaunch(graph_exec);
-    stream.synchronize();
+    cu::Stream launch_stream;
+    launch_stream.graphLaunch(graph_exec);
+    launch_stream.synchronize();
 
     CHECK(data == 44);
   }
@@ -128,16 +128,16 @@ TEST_CASE("Test cu::Graph", "[graph]") {
     CHECK(data_out[2] == 84.0f);
   }
   SECTION("Test cu:graph debug utilities") {
-    constexpr size_t array_size = 3;
-    std::array<float, array_size> data_in{3, 3, 3};
-    std::array<float, array_size> data_out{0, 0, 0};
+    constexpr size_t count = 3;
+    std::array<float, count> data_in{3, 3, 3};
+    std::array<float, count> data_out{0, 0, 0};
     cu::Graph graph(context);
     cu::GraphNode dev_alloc, host_set, copy_to_dev, execute_kernel, device_free,
         copy_to_host, host_set2;
 
     auto set_value = [](void* data) {
       float* ptr = static_cast<float*>(data);
-      for (int i = 0; i < array_size; i++) {
+      for (int i = 0; i < count; i++) {
         ptr[i] = 42.0f;
       }
     };
@@ -167,7 +167,7 @@ TEST_CASE("Test cu::Graph", "[graph]") {
 
     cu::DeviceMemory mem(dev_alloc_params.getDeviceMemory());
 
-    std::vector<const void*> params = {mem.parameter(), &array_size};
+    std::vector<const void*> params = {mem.parameter(), &count};
     cu::Function vector_print_fn(module,
                                  program.getLoweredName("vector_print"));
     cu::GraphKernelNodeParams kernel_params{
