@@ -28,6 +28,12 @@ project adheres to [Semantic Versioning](http://semver.org/).
   `Function`, free `pointerGetAttribute` and `pointerGetAttributes`, and
   `memGetHandleForAddressRange`
 
+### Changed
+
+- Constructors of `nvml::Device` are now `explicit` and take the `cu::Device`
+  argument by const reference
+- `cufft::FFT::execute` now takes its device memory arguments by const reference
+
 ## [1.1.0] - 2026-11-25
 
 ### Added
