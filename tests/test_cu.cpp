@@ -17,11 +17,10 @@
 namespace {
 
 // Common CUDA test state: device 0 with a blocking-synchronising context,
-// made current unless set_current is false. Members initialise in
-// declaration order, so the init_ member must remain declared first.
+// made current unless set_current is false.
 struct DeviceFixture {
   explicit DeviceFixture(bool set_current = true)
-      : dev(0), context(CU_CTX_SCHED_BLOCKING_SYNC, dev) {
+      : dev(initialise_cuda(0)), context(CU_CTX_SCHED_BLOCKING_SYNC, dev) {
     if (set_current) {
       context.setCurrent();
     }
@@ -30,7 +29,13 @@ struct DeviceFixture {
   DeviceFixture(const DeviceFixture &) = delete;
   DeviceFixture &operator=(const DeviceFixture &) = delete;
 
-  const int init_ = (cu::init(), 0);
+  // Returns the ordinal after initialising CUDA, so the member initialiser
+  // below guarantees cu::init() runs before the device is created.
+  static unsigned int initialise_cuda(unsigned int ordinal) {
+    cu::init();
+    return ordinal;
+  }
+
   cu::Device dev;
   cu::Context context;
 };
@@ -96,7 +101,7 @@ void check_marker_round_trip(cu::Stream &stream, CUdeviceptr ptr,
 
 // Launches graph_exec and checks that its device copy of source is intact.
 void check_graph_launch(cu::Stream &stream, cu::GraphExec &graph_exec,
-                        cu::DeviceMemory &dev_mem, const int source) {
+                        const cu::DeviceMemory &dev_mem, const int source) {
   stream.graphLaunch(graph_exec);
   stream.synchronize();
   int result = 0;
