@@ -233,7 +233,7 @@ enum CUlimit {
   CU_LIMIT_MAX = 10,
 };
 
-enum CUmemPoolAttr {
+enum CUmemPool_attribute {
   CU_MEMPOOL_ATTR_REUSE_FOLLOW_EVENT_DEPENDENCIES = 1,
   CU_MEMPOOL_ATTR_REUSE_ALLOW_OPPORTUNISTIC = 12,
   CU_MEMPOOL_ATTR_REUSE_ALLOW_INTERNAL_DEPENDENCIES = 18,
@@ -447,6 +447,46 @@ enum CUjit_option {
   CU_JIT_NUM_OPTIONS = 301,
 };
 
+enum CUmemAccess_flags {
+  CU_MEM_ACCESS_FLAGS_PROT_NONE = 0x0,
+  CU_MEM_ACCESS_FLAGS_PROT_READ = 0x1,
+  CU_MEM_ACCESS_FLAGS_PROT_READWRITE = 0x3,
+  CU_MEM_ACCESS_FLAGS_PROT_MAX = 0x7FFFFFFF,
+};
+
+enum CUmem_range_attribute {
+  CU_MEM_RANGE_ATTRIBUTE_READ_MOSTLY = 1,
+  CU_MEM_RANGE_ATTRIBUTE_PREFERRED_LOCATION = 2,
+  CU_MEM_RANGE_ATTRIBUTE_ACCESSED_BY = 3,
+  CU_MEM_RANGE_ATTRIBUTE_LAST_PREFETCH_LOCATION = 4,
+  CU_MEM_RANGE_ATTRIBUTE_PREFERRED_LOCATION_TYPE = 5,
+  CU_MEM_RANGE_ATTRIBUTE_PREFERRED_LOCATION_ID = 6,
+  CU_MEM_RANGE_ATTRIBUTE_LAST_PREFETCH_LOCATION_TYPE = 7,
+  CU_MEM_RANGE_ATTRIBUTE_LAST_PREFETCH_LOCATION_ID = 8,
+};
+
+enum CUmemRangeHandleType {
+  CU_MEM_RANGE_HANDLE_TYPE_DMA_BUF_FD = 0x1,
+  CU_MEM_RANGE_HANDLE_TYPE_MAX = 0x7FFFFFFF,
+};
+
+enum CUmemAllocationGranularity_flags {
+  CU_MEM_ALLOC_GRANULARITY_MINIMUM = 0x0,
+  CU_MEM_ALLOC_GRANULARITY_RECOMMENDED = 0x1,
+};
+
+enum CUstreamCaptureStatus {
+  CU_STREAM_CAPTURE_STATUS_NONE = 0,
+  CU_STREAM_CAPTURE_STATUS_ACTIVE = 1,
+  CU_STREAM_CAPTURE_STATUS_INVALIDATED = 2,
+};
+
+enum CUstreamCaptureMode {
+  CU_STREAM_CAPTURE_MODE_GLOBAL = 0,
+  CU_STREAM_CAPTURE_MODE_THREAD_LOCAL = 1,
+  CU_STREAM_CAPTURE_MODE_RELAXED = 2,
+};
+
 // --- flag groups cuda.h spells as enum, exposed as constexpr ---
 constexpr unsigned int CU_EVENT_DEFAULT = 0x0;
 constexpr unsigned int CU_EVENT_BLOCKING_SYNC = 0x1;
@@ -469,6 +509,13 @@ constexpr unsigned int CU_CTX_COREDUMP_ENABLE = 0x20;
 constexpr unsigned int CU_CTX_USER_COREDUMP_ENABLE = 0x40;
 constexpr unsigned int CU_CTX_SYNC_MEMOPS = 0x80;
 constexpr unsigned int CU_CTX_FLAGS_MASK = 0xFF;
+constexpr unsigned int CU_STREAM_WAIT_VALUE_GEQ = 0x0;
+constexpr unsigned int CU_STREAM_WAIT_VALUE_EQ = 0x1;
+constexpr unsigned int CU_STREAM_WAIT_VALUE_AND = 0x2;
+constexpr unsigned int CU_STREAM_WAIT_VALUE_NOR = 0x3;
+constexpr unsigned int CU_STREAM_WAIT_VALUE_FLUSH = 1 << 30;
+constexpr unsigned int CU_STREAM_WRITE_VALUE_DEFAULT = 0x0;
+constexpr unsigned int CU_STREAM_WRITE_VALUE_NO_MEMORY_BARRIER = 0x1;
 
 // --- flag groups cuda.h spells as #define ---
 constexpr unsigned int CU_MEMHOSTALLOC_PORTABLE = 0x01;

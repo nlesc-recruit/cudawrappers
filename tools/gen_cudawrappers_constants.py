@@ -25,7 +25,7 @@ GEN_ENUMS = [
     "CUfunction_attribute",
     "CUmemorytype",
     "CUlimit",
-    "CUmemPoolAttr",
+    "CUmemPool_attribute",
     "CUarray_format",
     "CUpointer_attribute",
     "CUgraphDebugDot_flags",
@@ -36,6 +36,12 @@ GEN_ENUMS = [
     "CUmemAllocationType",
     "CUmemAllocationHandleType",
     "CUjit_option",
+    "CUmemAccess_flags",
+    "CUmem_range_attribute",
+    "CUmemRangeHandleType",
+    "CUmemAllocationGranularity_flags",
+    "CUstreamCaptureStatus",
+    "CUstreamCaptureMode",
 ]
 
 # cu.hpp exposes cuda.h enums under its own spelling.
@@ -49,6 +55,8 @@ GEN_FLAG_ENUMS = [
     "CUstream_flags_enum",
     "CUmemAttach_flags_enum",
     "CUctx_flags_enum",
+    "CUstreamWaitValue_flags",
+    "CUstreamWriteValue_flags",
 ]
 
 # Flag groups cuda.h spells as #define.
@@ -220,7 +228,7 @@ def emit_results(all_members, missing):
 def emit_enum(ename, enums, missing):
     src_name = ENUM_RENAME.get(ename, ename)
     members = enums.get(src_name)
-    if members is None and ename == "CUmemPoolAttr":
+    if members is None and src_name == "CUmemPoolAttr":
         # anonymous enum in cuda.h: identify it by its first member
         members = find_by_first_member(
             enums, "CU_MEMPOOL_ATTR_REUSE_FOLLOW_EVENT_DEPENDENCIES"

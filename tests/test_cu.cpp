@@ -28,8 +28,8 @@ struct DeviceFixture {
     }
   }
 
-  DeviceFixture(const DeviceFixture &) = delete;
-  DeviceFixture &operator=(const DeviceFixture &) = delete;
+  DeviceFixture(const DeviceFixture&) = delete;
+  DeviceFixture& operator=(const DeviceFixture&) = delete;
 
   // Returns the ordinal after initialising CUDA, so the member initialiser
   // below guarantees cu::init() runs before the device is created.
@@ -43,7 +43,7 @@ struct DeviceFixture {
 };
 
 // Fills src with 0..n-1 and zeroes tgt.
-void fill_counting(int *const src, int *const tgt, const size_t n) {
+void fill_counting(int* const src, int* const tgt, const size_t n) {
   for (size_t i = 0; i < n; i++) {
     src[i] = i;
     tgt[i] = 0;
@@ -52,7 +52,7 @@ void fill_counting(int *const src, int *const tgt, const size_t n) {
 
 // Zeroes a and fills b with value.
 template <typename T>
-void fill_values(T *const a, T *const b, const size_t n, const T value) {
+void fill_values(T* const a, T* const b, const size_t n, const T value) {
   for (size_t i = 0; i < n; i++) {
     a[i] = 0;
     b[i] = value;
@@ -62,8 +62,8 @@ void fill_values(T *const a, T *const b, const size_t n, const T value) {
 // Round-trips src through mem: copy to the device, run op, copy back to tgt
 // and synchronise.
 template <class Op>
-void round_trip(cu::Stream &stream, cu::DeviceMemory &mem, cu::HostMemory &src,
-                cu::HostMemory &tgt, const size_t size, Op &&op) {
+void round_trip(cu::Stream& stream, cu::DeviceMemory& mem, cu::HostMemory& src,
+                cu::HostMemory& tgt, const size_t size, Op&& op) {
   stream.memcpyHtoDAsync(mem, src, size);
   op();
   stream.memcpyDtoHAsync(tgt, mem, size);
@@ -72,9 +72,9 @@ void round_trip(cu::Stream &stream, cu::DeviceMemory &mem, cu::HostMemory &src,
 
 // 2D variant of round_trip.
 template <class Op>
-void round_trip_2d(cu::Stream &stream, cu::DeviceMemory &mem,
-                   cu::HostMemory &src, cu::HostMemory &tgt, const size_t pitch,
-                   const size_t width, const size_t height, Op &&op) {
+void round_trip_2d(cu::Stream& stream, cu::DeviceMemory& mem,
+                   cu::HostMemory& src, cu::HostMemory& tgt, const size_t pitch,
+                   const size_t width, const size_t height, Op&& op) {
   stream.memcpyHtoD2DAsync(mem, pitch, src, pitch, width, height);
   op();
   stream.memcpyDtoH2DAsync(tgt, pitch, mem, pitch, width, height);
@@ -91,7 +91,7 @@ CUmemAccessDesc read_write_access(const int device_id) {
 }
 
 // Writes marker to ptr and checks that reading it back returns marker.
-void check_marker_round_trip(cu::Stream &stream, CUdeviceptr ptr,
+void check_marker_round_trip(cu::Stream& stream, CUdeviceptr ptr,
                              const int marker) {
   stream.memcpyHtoDAsync(ptr, &marker, sizeof(marker));
   stream.synchronize();
@@ -102,8 +102,8 @@ void check_marker_round_trip(cu::Stream &stream, CUdeviceptr ptr,
 }
 
 // Launches graph_exec and checks that its device copy of source is intact.
-void check_graph_launch(cu::Stream &stream, cu::GraphExec &graph_exec,
-                        const cu::DeviceMemory &dev_mem, const int source) {
+void check_graph_launch(cu::Stream& stream, cu::GraphExec& graph_exec,
+                        const cu::DeviceMemory& dev_mem, const int source) {
   stream.graphLaunch(graph_exec);
   stream.synchronize();
   int result = 0;
@@ -150,7 +150,7 @@ TEST_CASE("Test cu::Device", "[device]") {
   }
 
   SECTION("Test Device.getArch", "[device]") {
-    const std::string arch = device.getArch();
+    const std::string arch = test.dev.getArch();
     std::cout << "Device arch: " << arch << std::endl;
     CHECK(arch.size() > 0);
   }
@@ -275,7 +275,7 @@ TEST_CASE("Test copying cu::DeviceMemory and cu::HostMemory using cu::Stream",
     const size_t size = N * sizeof(int);
     cu::HostMemory src(size);
     cu::HostMemory tgt(size);
-    fill_counting(static_cast<int *>(src), static_cast<int *>(tgt), N);
+    fill_counting(static_cast<int*>(src), static_cast<int*>(tgt), N);
 
     cu::DeviceMemory mem(size);
     cu::Stream stream;
@@ -317,8 +317,8 @@ TEST_CASE("Test copying cu::DeviceMemory and cu::HostMemory using cu::Stream",
     cu::HostMemory tgt(size);
 
     // Populate the 2D memory with values
-    int *const src_ptr = static_cast<int *>(src);
-    int *const tgt_ptr = static_cast<int *>(tgt);
+    int* const src_ptr = static_cast<int*>(src);
+    int* const tgt_ptr = static_cast<int*>(tgt);
     for (int y = 0; y < height; ++y) {
       for (int x = 0; x < 3; ++x) {
         src_ptr[y * 3 + x] = y * 3 + x + 1;
@@ -366,7 +366,7 @@ TEST_CASE("Test cu::DeviceMemory", "[devicememory]") {
     const size_t size = N * sizeof(int);
     cu::HostMemory src(size);
     cu::HostMemory tgt(size);
-    fill_counting(static_cast<int *>(src), static_cast<int *>(tgt), N);
+    fill_counting(static_cast<int*>(src), static_cast<int*>(tgt), N);
 
     cu::DeviceMemory mem(size);
     cu::Stream stream;
@@ -422,14 +422,14 @@ TEST_CASE("Test cu::DeviceMemory", "[devicememory]") {
 
   SECTION("Test cu::DeviceMemory with CU_MEMORYTYPE_DEVICE as host pointer") {
     cu::DeviceMemory mem(sizeof(float), CU_MEMORYTYPE_DEVICE, 0);
-    const float *ptr;
+    const float* ptr;
     CHECK_NOTHROW(ptr = mem);
   }
 
   SECTION("Test cu::DeviceMemory with CU_MEMORYTYPE_UNIFIED as host pointer") {
     cu::DeviceMemory mem(sizeof(float), CU_MEMORYTYPE_UNIFIED,
                          CU_MEM_ATTACH_GLOBAL);
-    float *ptr = mem;
+    float* ptr = mem;
     CHECK_NOTHROW(ptr[0] = 42.f);
   }
 
@@ -479,8 +479,7 @@ TEMPLATE_LIST_TEST_CASE("Test memset 1D", "[memset]", TestTypes) {
     cu::HostMemory a(size);
     cu::HostMemory b(size);
     TestType value = 0xAA;
-    fill_values(static_cast<TestType *>(a), static_cast<TestType *>(b), N,
-                value);
+    fill_values(static_cast<TestType*>(a), static_cast<TestType*>(b), N, value);
 
     cu::DeviceMemory mem(size);
     cu::Stream stream;
@@ -512,7 +511,7 @@ TEMPLATE_LIST_TEST_CASE("Test memset 2D", "[memset]", TestTypes) {
     cu::HostMemory a(size);
     cu::HostMemory b(size);
     TestType value = 0xAA;
-    fill_values(static_cast<TestType *>(a), static_cast<TestType *>(b),
+    fill_values(static_cast<TestType*>(a), static_cast<TestType*>(b),
                 width * height, value);
 
     cu::DeviceMemory mem(size);
@@ -569,6 +568,7 @@ TEST_CASE("Test cu::GreenContext", "[greencontext]") {
   unsigned int nbGroups = 1;
   auto minCount = static_cast<unsigned int>(input.sm.smCount * 0.4f);
   std::array<CUdevResource, 2> resources{};
+  CUdevResource* resource = &input;
 #if CUDA_VERSION >= 12040
   CHECK_NOTHROW(cu::devSmResourceSplitByCount(&resources[0], &nbGroups, &input,
                                               &resources[1], 0, minCount));
@@ -608,10 +608,10 @@ TEST_CASE("Test cu::Stream", "[stream]") {
   }
 
   SECTION("Test launchHostFunc") {
-    context.setCurrent();
+    test.context.setCurrent();
     int value = 0;
     stream.launchHostFunc(
-        +[](void *data) { *static_cast<int *>(data) = 42; }, &value);
+        +[](void* data) { *static_cast<int*>(data) = 42; }, &value);
     stream.synchronize();
     CHECK(value == 42);
   }
@@ -636,8 +636,8 @@ TEST_CASE("Pointer: pointerGetAttributes", "[pointer]") {
   CUdeviceptr ptr = static_cast<CUdeviceptr>(devMem);
   CUpointer_attribute attr = CU_POINTER_ATTRIBUTE_MEMORY_TYPE;
   unsigned int memType = 0;
-  void *dataPtr = &memType;
-  void **dataArr = &dataPtr;
+  void* dataPtr = &memType;
+  void** dataArr = &dataPtr;
   cu::pointerGetAttributes(1, &attr, dataArr, ptr);
   CHECK(memType == static_cast<unsigned int>(CU_MEMORYTYPE_DEVICE));
 }
@@ -723,7 +723,7 @@ TEST_CASE("Stream: updateCaptureDependencies outside capture", "[stream]") {
   bool threw = false;
   try {
     stream.updateCaptureDependencies(nullptr, 0, 0);
-  } catch (const cu::Error &) {
+  } catch (const cu::Error&) {
     threw = true;
   }
   CHECK(threw);
@@ -915,7 +915,7 @@ TEST_CASE("MemPool: shareable handle and pointer export/import", "[mempool]") {
   pool.exportToShareableHandle(&fd, CU_MEM_HANDLE_TYPE_POSIX_FILE_DESCRIPTOR);
   CHECK(fd >= 0);
 
-  void *os_handle = reinterpret_cast<void *>(static_cast<std::intptr_t>(fd));
+  void* os_handle = reinterpret_cast<void*>(static_cast<std::intptr_t>(fd));
   cu::MemPool imported = cu::MemPool::importFromShareableHandle(
       os_handle, CU_MEM_HANDLE_TYPE_POSIX_FILE_DESCRIPTOR);
 #if !defined(_WIN32)
@@ -998,7 +998,7 @@ TEST_CASE("DeviceMemory: managed range attributes", "[memory]") {
                                           size));
   CHECK(read_mostly == 0);
 
-  void *data = &read_mostly;
+  void* data = &read_mostly;
   size_t data_size = sizeof(read_mostly);
   auto attribute = CU_MEM_RANGE_ATTRIBUTE_READ_MOSTLY;
   CHECK_NOTHROW(
@@ -2637,7 +2637,7 @@ TEST_CASE("Stream: createWithPriority", "[stream]") {
   context.setCurrent();
 
   int leastPriority{}, greatestPriority{};
-  cu::Device::getStreamPriorityRange(leastPriority, greatestPriority);
+  cu::Context::getStreamPriorityRange(leastPriority, greatestPriority);
   cu::Stream stream(CU_STREAM_DEFAULT);
   stream.synchronize();
 }

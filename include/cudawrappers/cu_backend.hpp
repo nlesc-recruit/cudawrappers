@@ -163,6 +163,7 @@ struct Backend {
   CUresult_b (*deviceSetGraphMemAttribute)(CUdevice_b, int, void*);
   CUresult_b (*deviceGetExecAffinitySupport)(int*, int, CUdevice_b);
   CUresult_b (*deviceGetDevResource)(CUdevice_b, void*, int);
+  CUresult_b (*deviceGetNvSciSyncAttributes)(void*, CUdevice_b, int);
 
   CUresult_b (*ctxCreate)(CUcontext_b*, unsigned int, CUdevice_b);
   CUresult_b (*ctxDestroy)(CUcontext_b);
@@ -351,8 +352,7 @@ struct Backend {
   CUresult_b (*launchCooperativeKernel)(void*, unsigned int, unsigned int,
                                         unsigned int, unsigned int,
                                         unsigned int, unsigned int,
-                                        unsigned int, unsigned int, CUstream_b,
-                                        void**);
+                                        unsigned int, CUstream_b, void**);
 
   CUresult_b (*getExportTable)(void*, const CUuuid_b*);
 
@@ -372,8 +372,8 @@ struct Backend {
   CUresult_b (*streamEndCapture)(CUstream_b, CUgraph_b*);
   CUresult_b (*streamIsCapturing)(CUstream_b, int*);
   CUresult_b (*streamBeginCaptureToGraph)(CUstream_b, CUgraph_b,
-                                          const CUgraphNode_b*, size_t,
-                                          unsigned int);
+                                          const CUgraphNode_b*, const void*,
+                                          size_t, unsigned int);
 
   CUresult_b (*occupancyMaxPotentialBlockSize)(int*, int*, void*, size_t, int,
                                                int);
@@ -382,10 +382,12 @@ struct Backend {
   CUresult_b (*memPoolDestroy)(void*);
   CUresult_b (*memPoolSetAttribute)(void*, int, const void*);
   CUresult_b (*memPoolGetAttribute)(void*, int, void*);
-  CUresult_b (*memAllocFromPoolAsync)(CUdeviceptr_b*, size_t, void*);
+  CUresult_b (*memAllocFromPoolAsync)(CUdeviceptr_b*, size_t, void*,
+                                      CUstream_b);
   CUresult_b (*memPoolExportToShareableHandle)(void*, void*, int,
                                                unsigned long long);
-  CUresult_b (*memPoolImportFromShareableHandle)(void**, void*, int);
+  CUresult_b (*memPoolImportFromShareableHandle)(void**, void*, int,
+                                                 unsigned long long);
   CUresult_b (*memPoolExportPointer)(void*, CUdeviceptr_b);
   CUresult_b (*memPoolImportPointer)(CUdeviceptr_b*, void*, void*);
   CUresult_b (*memPoolTrimTo)(void*, size_t);
@@ -624,6 +626,8 @@ inline Backend CuBackendLoader::loadCuda() {
       symbol<&Backend::deviceGetExecAffinitySupport>(
           "cuDeviceGetExecAffinitySupport"),
       symbol<&Backend::deviceGetDevResource>("cuDeviceGetDevResource"),
+      symbol<&Backend::deviceGetNvSciSyncAttributes>(
+          "cuDeviceGetNvSciSyncAttributes"),
 
       symbol<&Backend::ctxCreate>("cuCtxCreate_v2"),
       symbol<&Backend::ctxDestroy>("cuCtxDestroy"),
