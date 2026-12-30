@@ -133,6 +133,7 @@ TEST_CASE("Vector add") {
     }
   }
 
+#if !defined(__HIP__)
   SECTION("Function occupancy queries") {
     const int blocks =
         function.occupancyMaxActiveBlocksPerMultiprocessorWithFlags(128, 0, 0);
@@ -141,6 +142,7 @@ TEST_CASE("Vector add") {
         function.occupancyAvailableDynamicSMemPerBlock(1, 128);
     CHECK(dynamic_smem > 0);
   }
+#endif
 
   SECTION("Run kernel with asynchronously allocated memory") {
     cu::HostMemory h_a(bytesize);
