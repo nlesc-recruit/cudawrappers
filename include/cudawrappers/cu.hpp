@@ -706,6 +706,7 @@ class Graph : public Wrapper<CUgraph> {
   explicit Graph(Context& context, CUgraph graph, bool takeOwnership)
       : Wrapper<CUgraph>(graph), _context(&context) {
     if (takeOwnership) {
+      // cppcheck-suppress leakReturnValNotUsed
       manager = std::shared_ptr<CUgraph>(new CUgraph(_obj), [](CUgraph* ptr) {
         checkCudaCall(cuGraphDestroy(*ptr));
         delete ptr;
@@ -713,7 +714,8 @@ class Graph : public Wrapper<CUgraph> {
     }
   }
 #endif
-  Graph(Context& context, unsigned int flags = CU_GRAPH_DEFAULT);
+  // cppcheck-suppress noExplicitConstructor
+  explicit Graph(Context& context, unsigned int flags = CU_GRAPH_DEFAULT);
   void addKernelNode(GraphNode& node,
                      const std::vector<CUgraphNode>& dependencies,
                      const GraphKernelNodeParams& params);
@@ -1538,6 +1540,7 @@ inline MemPool::MemPool(CUmemoryPool pool) : Wrapper<CUmemoryPool>(pool) {}
 inline void MemPool::attachManager() {
   int bIdx = _backendIdx;
   manager = std::shared_ptr<CUmemoryPool>(
+      // cppcheck-suppress leakReturnValNotUsed
       new CUmemoryPool(_obj), [bIdx](CUmemoryPool* ptr) {
         if (*ptr) getBackend(bIdx).memPoolDestroy(*ptr);
         delete ptr;
