@@ -34,11 +34,11 @@ if(CUDAWRAPPERS_BACKEND_ALL)
     target_link_libraries(
       ${TEST_NAME} PUBLIC Catch2::Catch2WithMain ${LINK_LIBS}
     )
-    if(component STREQUAL "nvml")
-      # test_nvml links the NVML stubs, whose soname (libnvidia-ml.so.1) only
-      # exists with the NVIDIA driver installed. Enumerate its test cases when
-      # ctest runs, so building the tests does not require the driver to be
-      # present.
+    if(component STREQUAL "nvml" OR component STREQUAL "cu")
+      # test_nvml and test_cu link driver stubs or the CUDA driver runtime,
+      # whose soname (libnvidia-ml.so.1 / libcuda.so.1) only exists with the
+      # NVIDIA driver installed. Enumerate their test cases when ctest runs,
+      # so building the tests does not require the driver to be present.
       catch_discover_tests(${TEST_NAME} DISCOVERY_MODE PRE_TEST)
     else()
       catch_discover_tests(${TEST_NAME})
@@ -116,7 +116,7 @@ else()
     target_include_directories(
       test_${component} PRIVATE "${CMAKE_SOURCE_DIR}/include"
     )
-    if(component STREQUAL "nvml")
+    if(component STREQUAL "nvml" OR component STREQUAL "cu")
       catch_discover_tests(test_${component} DISCOVERY_MODE PRE_TEST)
     else()
       catch_discover_tests(test_${component})
