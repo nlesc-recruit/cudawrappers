@@ -3,6 +3,31 @@
 All notable changes to this project will be documented in this file. This
 project adheres to [Semantic Versioning](http://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Added `nvml::Device::{getTemperature, getUtilizationRates, getMemoryInfo}` and
+  static `nvml::Device::{getDriverVersion, getNvmlVersion}`
+- Added `nvtx::ThreadRange` RAII range marker and `nvtx::mark`
+- Added `MemPool` class wrapping CUDA memory pools (create with optional
+  shareable handle types, access descriptors, `allocFromPoolAsync`, `trimTo`,
+  attributes, and shareable handle/pointer import/export)
+- Added `DeviceMemory` virtual memory management helpers (`addressReserve`,
+  `addressFree`, `map`, `unmap`, `setAccess`, `getAccess`, granularity and range
+  attributes, `release`, shareable handle and pointer import/export,
+  `getHandleForAddressRange`)
+- Added stream capture (`beginCapture`, `endCapture`, `beginCaptureToGraph`,
+  `updateCaptureDependencies`, `isCapturing`), stream memory operations
+  (`waitValue64`, `writeValue64`), `attachMemAsync`, `memFreeAsync` overload for
+  raw pool allocations, and stream queries (`getFlags`, `getPriority`,
+  `getStreamId`)
+- Added primary context operations on `Device`, current-context operations on
+  `Context` (`getFlags`, `setFlags`, `getExecAffinity`,
+  `resetPersistingL2Cache`, `getStreamPriorityRange`), occupancy queries on
+  `Function`, free `pointerGetAttribute` and `pointerGetAttributes`, and
+  `memGetHandleForAddressRange`
+
 ## [1.1.0] - 2026-11-25
 
 ### Added

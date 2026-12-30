@@ -29,10 +29,9 @@ std::vector<std::string> tokenize(const std::string &input,
                                   const std::string &delimiter) {
   std::string s = input;
   size_t pos = 0;
-  std::string token;
   std::vector<std::string> tokens;
   while ((pos = s.find(delimiter)) != std::string::npos) {
-    token = s.substr(0, pos);
+    const std::string token = s.substr(0, pos);
     tokens.push_back(token);
     s.erase(0, pos + delimiter.length());
   }

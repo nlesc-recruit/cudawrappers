@@ -9,6 +9,7 @@ repos:
     hooks:
       - id: cppcheck
         args:
+          - '--inline-suppr'
           - '--project=build/compile_commands.json'
           - '--suppress=*:build/*'
           - '--suppress=unusedFunction:*/*'

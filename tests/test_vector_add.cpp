@@ -79,7 +79,8 @@ TEST_CASE("Vector add") {
     stream.memcpyDtoHAsync(h_c, d_c, bytesize);
     stream.synchronize();
 
-    CHECK(arrays_equal(h_c, reference_c.data(), N));
+    const bool arrays_match = arrays_equal(h_c, reference_c.data(), N);
+    CHECK(arrays_match);
   }
 
   SECTION("Run kernel with managed memory") {
@@ -99,7 +100,8 @@ TEST_CASE("Vector add") {
     stream.launchKernel(function, 1, 1, 1, N, 1, 1, 0, parameters);
     stream.synchronize();
 
-    CHECK(arrays_equal(h_c, reference_c.data(), N));
+    const bool arrays_match = arrays_equal(h_c, reference_c.data(), N);
+    CHECK(arrays_match);
   }
 
   SECTION("Run kernel with managed memory and prefetch") {
@@ -126,9 +128,21 @@ TEST_CASE("Vector add") {
       stream.memPrefetchAsync(d_c, bytesize);
       stream.synchronize();
 
-      CHECK(arrays_equal(h_c, reference_c.data(), N));
+      const bool arrays_match = arrays_equal(h_c, reference_c.data(), N);
+      CHECK(arrays_match);
     }
   }
+
+#if !defined(__HIP__)
+  SECTION("Function occupancy queries") {
+    const int blocks =
+        function.occupancyMaxActiveBlocksPerMultiprocessorWithFlags(128, 0, 0);
+    CHECK(blocks > 0);
+    const size_t dynamic_smem =
+        function.occupancyAvailableDynamicSMemPerBlock(1, 128);
+    CHECK(dynamic_smem > 0);
+  }
+#endif
 
   SECTION("Run kernel with asynchronously allocated memory") {
     cu::HostMemory h_a(bytesize);
@@ -162,6 +176,7 @@ TEST_CASE("Vector add") {
       // CHECK(memory_free == context.getFreeMemory());
     }
 
-    CHECK(arrays_equal(h_c, reference_c.data(), N));
+    const bool arrays_match = arrays_equal(h_c, reference_c.data(), N);
+    CHECK(arrays_match);
   }
 }
