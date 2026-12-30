@@ -712,7 +712,13 @@ TEST_CASE("Stream: updateCaptureDependencies outside capture", "[stream]") {
   context.setCurrent();
 
   cu::Stream stream(CU_STREAM_DEFAULT);
-  CHECK_THROWS_AS(stream.updateCaptureDependencies(nullptr, 0, 0), cu::Error);
+  bool threw = false;
+  try {
+    stream.updateCaptureDependencies(nullptr, 0, 0);
+  } catch (const cu::Error&) {
+    threw = true;
+  }
+  CHECK(threw);
 }
 
 TEST_CASE("Stream: writeValue64 and waitValue64", "[stream]") {
