@@ -1,6 +1,7 @@
 #include <array>
 #include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <cstdint>
 #include <cstring>
 #include <iostream>
 #include <numeric>
@@ -8,6 +9,10 @@
 #include <vector>
 
 #include <cudawrappers/cu.hpp>
+
+#if !defined(__HIP__) && !defined(_WIN32)
+#include <unistd.h>
+#endif
 
 TEST_CASE("Test cu::Device", "[device]") {
   cu::init();
@@ -515,13 +520,15 @@ TEST_CASE("Test cu::GreenContext", "[greencontext]") {
   unsigned int nbGroups = 1;
   auto minCount = static_cast<unsigned int>(input.sm.smCount * 0.4f);
   std::array<CUdevResource, 2> resources{};
+  CUdevResource* resource = &input;
 #if CUDA_VERSION >= 13010
   CHECK_NOTHROW(cu::devSmResourceSplitByCount(&resources[0], &nbGroups, &input,
                                               &resources[1], 0, minCount));
+  resource = &resources[0];
 #endif
 
   CUdevResourceDesc desc{};
-  CHECK_NOTHROW(cu::devResourceGenerateDesc(&desc, &resources[0], 1));
+  CHECK_NOTHROW(cu::devResourceGenerateDesc(&desc, resource, 1));
 
   cu::GreenContext greenContext(desc, device, CU_GREEN_CTX_DEFAULT_STREAM);
   cu::Context greenContextBase = greenContext;
@@ -573,13 +580,9 @@ TEST_CASE("Pointer: pointerGetAttribute", "[pointer]") {
 
   cu::DeviceMemory devMem(static_cast<size_t>(1024));
   CUdeviceptr ptr = static_cast<CUdeviceptr>(devMem);
-  try {
-    CUdeviceptr base{};
-    cu::pointerGetAttribute(&base, CU_POINTER_ATTRIBUTE_RANGE_START_ADDR, ptr);
-    CHECK(base > 0);
-  } catch (const std::exception& e) {
-    WARN("pointerGetAttribute failed: " << e.what());
-  }
+  CUdeviceptr base{};
+  cu::pointerGetAttribute(&base, CU_POINTER_ATTRIBUTE_RANGE_START_ADDR, ptr);
+  CHECK(base == ptr);
 }
 
 TEST_CASE("Pointer: pointerGetAttributes", "[pointer]") {
@@ -595,7 +598,7 @@ TEST_CASE("Pointer: pointerGetAttributes", "[pointer]") {
   void* dataPtr = &memType;
   void** dataArr = &dataPtr;
   cu::pointerGetAttributes(1, &attr, dataArr, ptr);
-  CHECK(memType != 0);
+  CHECK(memType == static_cast<unsigned int>(CU_MEMORYTYPE_DEVICE));
 }
 
 TEST_CASE("Context: getStreamPriorityRange", "[context][stream]") {
@@ -606,7 +609,7 @@ TEST_CASE("Context: getStreamPriorityRange", "[context][stream]") {
 
   int leastPriority{};
   int greatestPriority{};
-  context.getStreamPriorityRange(leastPriority, greatestPriority);
+  cu::Context::getStreamPriorityRange(leastPriority, greatestPriority);
   CHECK(leastPriority >= greatestPriority);
 }
 
@@ -653,16 +656,63 @@ TEST_CASE("Stream: beginCapture and endCapture", "[stream]") {
   context.setCurrent();
 
   cu::Stream stream(CU_STREAM_DEFAULT);
-  cu::DeviceMemory devMem(static_cast<size_t>(1024));
+  cu::DeviceMemory devMem(sizeof(int));
 
+  int source = 42;
   stream.beginCapture();
   CHECK(stream.isCapturing() == CU_STREAM_CAPTURE_STATUS_ACTIVE);
 
-  CUdeviceptr ptr = static_cast<CUdeviceptr>(devMem);
-  int zero = 0;
-  stream.memcpyHtoDAsync(ptr, &zero, sizeof(int));
-  CUgraph graph = stream.endCapture();
-  CHECK(graph != CUgraph{});
+  stream.memcpyHtoDAsync(devMem, &source, sizeof(source));
+  CUgraph raw_graph = stream.endCapture();
+  CHECK(raw_graph != CUgraph{});
+  CHECK(stream.isCapturing() == CU_STREAM_CAPTURE_STATUS_NONE);
+
+  cu::Graph graph(context, raw_graph, true);
+  cu::GraphExec graph_exec(graph);
+  stream.graphLaunch(graph_exec);
+  stream.synchronize();
+
+  int result = 0;
+  stream.memcpyDtoHAsync(&result, devMem, sizeof(result));
+  stream.synchronize();
+  CHECK(result == source);
+}
+
+TEST_CASE("Stream: beginCaptureToGraph", "[stream]") {
+  cu::init();
+  cu::Device dev(0);
+  cu::Context context(CU_CTX_SCHED_BLOCKING_SYNC, dev);
+  context.setCurrent();
+
+  cu::Stream stream(CU_STREAM_DEFAULT);
+  cu::DeviceMemory devMem(sizeof(int));
+  cu::Graph graph(context);
+
+  int source = 7;
+  stream.beginCaptureToGraph(graph);
+  CHECK(stream.isCapturing() == CU_STREAM_CAPTURE_STATUS_ACTIVE);
+  stream.memcpyHtoDAsync(devMem, &source, sizeof(source));
+  CUgraph raw_graph = stream.endCapture();
+  CHECK(raw_graph == static_cast<CUgraph>(graph));
+
+  cu::GraphExec graph_exec(graph);
+  stream.graphLaunch(graph_exec);
+  stream.synchronize();
+
+  int result = 0;
+  stream.memcpyDtoHAsync(&result, devMem, sizeof(result));
+  stream.synchronize();
+  CHECK(result == source);
+}
+
+TEST_CASE("Stream: updateCaptureDependencies outside capture", "[stream]") {
+  cu::init();
+  cu::Device dev(0);
+  cu::Context context(CU_CTX_SCHED_BLOCKING_SYNC, dev);
+  context.setCurrent();
+
+  cu::Stream stream(CU_STREAM_DEFAULT);
+  CHECK_THROWS_AS(stream.updateCaptureDependencies(nullptr, 0, 0), cu::Error);
 }
 
 TEST_CASE("Stream: writeValue64 and waitValue64", "[stream]") {
@@ -683,6 +733,24 @@ TEST_CASE("Stream: writeValue64 and waitValue64", "[stream]") {
   stream.memcpyDtoHAsync(&value, ptr, sizeof(value));
   stream.synchronize();
   CHECK(value == 42);
+}
+
+TEST_CASE("Stream: attachMemAsync", "[stream][managed]") {
+  cu::init();
+  cu::Device dev(0);
+  if (!dev.getAttribute(CU_DEVICE_ATTRIBUTE_MANAGED_MEMORY)) {
+    WARN("Device does not support managed memory");
+    return;
+  }
+  cu::Context context(CU_CTX_SCHED_BLOCKING_SYNC, dev);
+  context.setCurrent();
+
+  cu::Stream stream(CU_STREAM_DEFAULT);
+  cu::DeviceMemory managed(static_cast<size_t>(4096), CU_MEMORYTYPE_UNIFIED,
+                           CU_MEM_ATTACH_GLOBAL);
+  CHECK_NOTHROW(stream.attachMemAsync(static_cast<CUdeviceptr>(managed),
+                                      managed.size(), CU_MEM_ATTACH_GLOBAL));
+  stream.synchronize();
 }
 
 TEST_CASE("Stream: memcpyDtoDAsync", "[stream][memcpy]") {
@@ -713,33 +781,47 @@ TEST_CASE("Device: primaryContext operations", "[device][context]") {
   cu::init();
   cu::Device dev(0);
 
-  CUcontext current{};
-  cuCtxGetCurrent(&current);
-  if (current == nullptr) {
-    cu::Context primary = dev.primaryContext();
-    CHECK(static_cast<CUcontext>(primary) != nullptr);
-    dev.primaryContextRelease();
+  int active = -1;
+  unsigned int flags = dev.primaryContextGetFlags(active);
+  CHECK((active == 0 || active == 1));
+
+  const bool was_active = active != 0;
+  bool set_flags = false;
+  if (!was_active) {
+    dev.primaryContextSetFlags(CU_CTX_SCHED_BLOCKING_SYNC);
+    flags = dev.primaryContextGetFlags(active);
+    CHECK(active == 0);
+    CHECK((flags & CU_CTX_SCHED_MASK) == CU_CTX_SCHED_BLOCKING_SYNC);
+    set_flags = true;
   }
 
-  int active = -1;
-  const unsigned int flags = dev.primaryContextGetFlags(active);
-  (void)flags;
-  const bool activeFlag = (active == 0 || active == 1);
-  CHECK(activeFlag);
+  cu::Context primary = dev.primaryContext();
+  CHECK(static_cast<CUcontext>(primary) != nullptr);
+  flags = dev.primaryContextGetFlags(active);
+  CHECK(active == 1);
+  if (set_flags) {
+    CHECK((flags & CU_CTX_SCHED_MASK) == CU_CTX_SCHED_BLOCKING_SYNC);
+  }
+
+  dev.primaryContextRelease();
+  if (!was_active) {
+    dev.primaryContextReset();
+    flags = dev.primaryContextGetFlags(active);
+    CHECK(active == 0);
+  }
 }
 
-TEST_CASE("Context: getFlags and resetPersistingL2Cache", "[context]") {
+TEST_CASE("Context: flags and resetPersistingL2Cache", "[context]") {
   cu::init();
   cu::Device dev(0);
   cu::Context context(CU_CTX_SCHED_BLOCKING_SYNC, dev);
   context.setCurrent();
 
-  CHECK(context.getFlags() == CU_CTX_SCHED_BLOCKING_SYNC);
-  try {
-    context.resetPersistingL2Cache();
-  } catch (const std::exception& e) {
-    WARN("resetPersistingL2Cache failed: " << e.what());
-  }
+  const unsigned int flags = cu::Context::getFlags();
+  CHECK((flags & CU_CTX_SCHED_MASK) == CU_CTX_SCHED_BLOCKING_SYNC);
+  CHECK_NOTHROW(cu::Context::setFlags(flags));
+  CHECK(cu::Context::getFlags() == flags);
+  CHECK_NOTHROW(cu::Context::resetPersistingL2Cache());
 }
 
 TEST_CASE("Context: getExecAffinity", "[context]") {
@@ -748,12 +830,17 @@ TEST_CASE("Context: getExecAffinity", "[context]") {
   cu::Context context(CU_CTX_SCHED_BLOCKING_SYNC, dev);
   context.setCurrent();
 
-  try {
-    CUexecAffinityParam affinity{};
-    context.getExecAffinity(&affinity, CU_EXEC_AFFINITY_TYPE_SM_COUNT);
-  } catch (const std::exception& e) {
-    WARN("getExecAffinity unsupported here: " << e.what());
+  int supported = 0;
+  dev.getExecAffinitySupport(supported, CU_EXEC_AFFINITY_TYPE_SM_COUNT);
+  if (!supported) {
+    WARN("Device does not support SM count execution affinity");
+    return;
   }
+
+  CUexecAffinityParam affinity{};
+  CHECK_NOTHROW(
+      cu::Context::getExecAffinity(&affinity, CU_EXEC_AFFINITY_TYPE_SM_COUNT));
+  CHECK(affinity.type == CU_EXEC_AFFINITY_TYPE_SM_COUNT);
 }
 
 TEST_CASE("MemPool: create and destroy", "[mempool]") {
@@ -765,6 +852,10 @@ TEST_CASE("MemPool: create and destroy", "[mempool]") {
   cu::MemPool pool(dev);
   CUmemoryPool rawPool = pool;
   CHECK(rawPool != CUmemoryPool{});
+
+  // The raw handle constructor is non-owning.
+  cu::MemPool non_owning(rawPool);
+  CHECK(static_cast<CUmemoryPool>(non_owning) == rawPool);
 }
 
 TEST_CASE("MemPool: setAttribute and getAttribute", "[mempool]") {
@@ -783,18 +874,22 @@ TEST_CASE("MemPool: setAttribute and getAttribute", "[mempool]") {
   CHECK(readback == 1024);
 }
 
-TEST_CASE("MemPool: allocFromPoolAsync and reuse", "[mempool]") {
+TEST_CASE("MemPool: access and allocFromPoolAsync", "[mempool]") {
   cu::init();
   cu::Device dev(0);
   cu::Context context(CU_CTX_SCHED_BLOCKING_SYNC, dev);
   context.setCurrent();
 
   cu::MemPool pool(dev);
+  CUmemLocation location{};
+  location.type = CU_MEM_LOCATION_TYPE_DEVICE;
+  location.id = static_cast<int>(dev);
   CUmemAccessDesc desc{};
-  desc.location.type = CU_MEM_LOCATION_TYPE_DEVICE;
-  desc.location.id = static_cast<int>(dev);
+  desc.location = location;
   desc.flags = CU_MEM_ACCESS_FLAGS_PROT_READWRITE;
   pool.setAccess(&desc, 1);
+  CHECK(pool.getAccess(location) == CU_MEM_ACCESS_FLAGS_PROT_READWRITE);
+
   cu::Stream stream;
 
   CUdeviceptr ptr = pool.allocFromPoolAsync(1024, stream);
@@ -808,47 +903,150 @@ TEST_CASE("MemPool: allocFromPoolAsync and reuse", "[mempool]") {
   stream.synchronize();
   CHECK(readback == marker);
 
+  stream.memFreeAsync(ptr);
+  stream.synchronize();
   pool.trimTo(0);
 }
 
-TEST_CASE("DeviceMemory: VMM reserve and granularity", "[memory][vmm]") {
+TEST_CASE("MemPool: shareable handle and pointer export/import", "[mempool]") {
   cu::init();
   cu::Device dev(0);
   cu::Context context(CU_CTX_SCHED_BLOCKING_SYNC, dev);
   context.setCurrent();
 
+  const int supported_handles =
+      dev.getAttribute(CU_DEVICE_ATTRIBUTE_MEMPOOL_SUPPORTED_HANDLE_TYPES);
+  if (!(supported_handles &
+        static_cast<int>(CU_MEM_HANDLE_TYPE_POSIX_FILE_DESCRIPTOR))) {
+    WARN("Device does not support POSIX file descriptor mempool handles");
+    return;
+  }
+
+  cu::MemPool pool(dev, CU_MEM_HANDLE_TYPE_POSIX_FILE_DESCRIPTOR);
+  CUmemLocation location{};
+  location.type = CU_MEM_LOCATION_TYPE_DEVICE;
+  location.id = static_cast<int>(dev);
+  CUmemAccessDesc desc{};
+  desc.location = location;
+  desc.flags = CU_MEM_ACCESS_FLAGS_PROT_READWRITE;
+  pool.setAccess(&desc, 1);
+
+  cu::Stream stream;
+  CUdeviceptr ptr = pool.allocFromPoolAsync(1024, stream);
+  CHECK(ptr > 0);
+
+  int fd = -1;
+  pool.exportToShareableHandle(&fd, CU_MEM_HANDLE_TYPE_POSIX_FILE_DESCRIPTOR);
+  CHECK(fd >= 0);
+
+  void* os_handle = reinterpret_cast<void*>(static_cast<std::intptr_t>(fd));
+  cu::MemPool imported = cu::MemPool::importFromShareableHandle(
+      os_handle, CU_MEM_HANDLE_TYPE_POSIX_FILE_DESCRIPTOR);
+#if !defined(_WIN32)
+  close(fd);
+#endif
+
+  CUmemPoolPtrExportData share_data{};
+  pool.exportPointer(share_data, ptr);
+  CUdeviceptr imported_ptr = imported.importPointer(share_data);
+  CHECK(imported_ptr > 0);
+
+  int marker = 0x1234;
+  stream.memcpyHtoDAsync(ptr, &marker, sizeof(marker));
+  stream.synchronize();
+  int readback = 0;
+  stream.memcpyDtoHAsync(&readback, imported_ptr, sizeof(readback));
+  stream.synchronize();
+  CHECK(readback == marker);
+
+  stream.memFreeAsync(imported_ptr);
+  stream.memFreeAsync(ptr);
+  stream.synchronize();
+  pool.trimTo(0);
+}
+
+TEST_CASE("DeviceMemory: VMM reserve, map, access, and release",
+          "[memory][vmm]") {
+  cu::init();
+  cu::Device dev(0);
+  cu::Context context(CU_CTX_SCHED_BLOCKING_SYNC, dev);
+  context.setCurrent();
+
+  if (!dev.getAttribute(
+          CU_DEVICE_ATTRIBUTE_VIRTUAL_MEMORY_MANAGEMENT_SUPPORTED)) {
+    WARN("Device does not support virtual memory management");
+    return;
+  }
+
   CUmemAllocationProp prop{};
   prop.type = CU_MEM_ALLOCATION_TYPE_PINNED;
+  prop.requestedHandleTypes = CU_MEM_HANDLE_TYPE_NONE;
   prop.location.type = CU_MEM_LOCATION_TYPE_DEVICE;
   prop.location.id = static_cast<int>(dev);
 
   size_t granularity = 0;
   cu::DeviceMemory::allocationGranularity(granularity, prop,
                                           CU_MEM_ALLOC_GRANULARITY_MINIMUM);
-  CHECK(granularity > 0);
+  REQUIRE(granularity > 0);
 
-  size_t size = granularity;
+  const size_t size = granularity;
+  CUmemGenericAllocationHandle handle{};
+  cu::checkCudaCall(cuMemCreate(&handle, size, &prop, 0));
   cu::DeviceMemory va =
       cu::DeviceMemory::addressReserve(size, granularity, 0, 0);
   CHECK(static_cast<CUdeviceptr>(va) > 0);
-  cu::DeviceMemory::addressFree(static_cast<CUdeviceptr>(va), size);
-}
 
-TEST_CASE("DeviceMemory: getAccess", "[memory][vmm]") {
-  cu::init();
-  cu::Device dev(0);
-  cu::Context context(CU_CTX_SCHED_BLOCKING_SYNC, dev);
-  context.setCurrent();
+  va.map(size, 0, handle, 0);
 
-  cu::DeviceMemory devMem(static_cast<size_t>(1024));
   CUmemLocation location{};
   location.type = CU_MEM_LOCATION_TYPE_DEVICE;
   location.id = static_cast<int>(dev);
-  try {
-    cu::DeviceMemory::getAccess(&location, static_cast<CUdeviceptr>(devMem));
-  } catch (const std::exception& e) {
-    WARN("getAccess on non-VMM memory: " << e.what());
+  CUmemAccessDesc desc{};
+  desc.location = location;
+  desc.flags = CU_MEM_ACCESS_FLAGS_PROT_READWRITE;
+  va.setAccess(size, &desc, 1);
+  CHECK(cu::DeviceMemory::getAccess(&location, static_cast<CUdeviceptr>(va)) ==
+        CU_MEM_ACCESS_FLAGS_PROT_READWRITE);
+
+  const int marker = 0x5a5a;
+  cu::Stream stream;
+  stream.memcpyHtoDAsync(va, &marker, sizeof(marker));
+  stream.synchronize();
+  int readback = 0;
+  stream.memcpyDtoHAsync(&readback, va, sizeof(readback));
+  stream.synchronize();
+  CHECK(readback == marker);
+
+  CHECK_NOTHROW(cu::DeviceMemory::unmap(static_cast<CUdeviceptr>(va), size));
+  CHECK_NOTHROW(cu::DeviceMemory::release(handle));
+  CHECK_NOTHROW(
+      cu::DeviceMemory::addressFree(static_cast<CUdeviceptr>(va), size));
+}
+
+TEST_CASE("DeviceMemory: managed range attributes", "[memory]") {
+  cu::init();
+  cu::Device dev(0);
+  if (!dev.getAttribute(CU_DEVICE_ATTRIBUTE_MANAGED_MEMORY)) {
+    WARN("Device does not support managed memory");
+    return;
   }
+  cu::Context context(CU_CTX_SCHED_BLOCKING_SYNC, dev);
+  context.setCurrent();
+
+  const size_t size = 4096;
+  cu::DeviceMemory managed(size, CU_MEMORYTYPE_UNIFIED, CU_MEM_ATTACH_GLOBAL);
+  int read_mostly = 1;
+  CHECK_NOTHROW(managed.getRangeAttribute(CU_MEM_RANGE_ATTRIBUTE_READ_MOSTLY,
+                                          &read_mostly, sizeof(read_mostly),
+                                          size));
+  CHECK(read_mostly == 0);
+
+  void* data = &read_mostly;
+  size_t data_size = sizeof(read_mostly);
+  auto attribute = CU_MEM_RANGE_ATTRIBUTE_READ_MOSTLY;
+  CHECK_NOTHROW(
+      managed.getRangeAttributes(&data, &data_size, &attribute, 1, size));
+  CHECK(read_mostly == 0);
 }
 
 #endif  // !defined(__HIP__)

@@ -63,9 +63,17 @@ class Device {
   }
 
   unsigned int getTemperature(nvmlTemperatureSensors_t sensor) const {
+#if defined(NVML_API_VERSION) && NVML_API_VERSION >= 12
+    nvmlTemperature_t temperature{};
+    temperature.version = nvmlTemperature_v1;
+    temperature.sensorType = sensor;
+    checkNvmlCall(nvmlDeviceGetTemperatureV(device_, &temperature));
+    return static_cast<unsigned int>(temperature.temperature);
+#else
     unsigned int temp;
     checkNvmlCall(nvmlDeviceGetTemperature(device_, sensor, &temp));
     return temp;
+#endif
   }
 
   nvmlUtilization_t getUtilizationRates() const {

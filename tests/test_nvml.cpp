@@ -46,8 +46,8 @@ TEST_CASE("Test nvml::Device::getUtilizationRates", "[device]") {
   nvml::Context context;
   nvml::Device device(0);
   nvmlUtilization_t util = device.getUtilizationRates();
-  CHECK(util.gpu >= 0);
   CHECK(util.gpu <= 100);
+  CHECK(util.memory <= 100);
 }
 
 TEST_CASE("Test nvml::Device::getMemoryInfo", "[device]") {
@@ -56,6 +56,7 @@ TEST_CASE("Test nvml::Device::getMemoryInfo", "[device]") {
   nvmlMemory_t mem = device.getMemoryInfo();
   CHECK(mem.total > 0);
   CHECK(mem.free <= mem.total);
+  CHECK(mem.used <= mem.total);
 }
 
 TEST_CASE("Test nvml::Device::getDriverVersion", "[device]") {
