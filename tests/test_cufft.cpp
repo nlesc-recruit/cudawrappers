@@ -1,5 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <cmath>
 #include <fstream>
 #include <iostream>
 
@@ -34,7 +34,7 @@ void scaleSignal(T *in, T *out, size_t n, float scale) {
 }
 
 void compare(float a, float b, double epsilon = FP32_EPSILON) {
-  REQUIRE_THAT(a, Catch::Matchers::WithinAbs(b, epsilon));
+  REQUIRE(std::fabs(a - b) <= epsilon);
 }
 
 void compare(half a, half b, double epsilon = FP16_EPSILON) {
@@ -242,18 +242,26 @@ TEST_CASE("Test 2D FFT", "[FFT2D]") {
   }
 }
 
+namespace {
+// CHECK_THROWS_WITH expands to Catch2 matcher machinery that confuses
+// static analysis, so catch explicitly and compare the message instead.
+std::string errorWhat(cufftResult result) {
+  try {
+    throw cufft::Error(result);
+  } catch (const cufft::Error &e) {
+    return e.what();
+  }
+}
+}  // namespace
+
 TEST_CASE("Test erorr messages", "[Error]") {
 #if defined(__HIP__)
-  CHECK_THROWS_WITH(throw cufft::Error(HIPFFT_SUCCESS), "HIPFFT_SUCCESS");
-  CHECK_THROWS_WITH(throw cufft::Error(HIPFFT_INVALID_PLAN),
-                    "HIPFFT_INVALID_PLAN");
-  CHECK_THROWS_WITH(throw cufft::Error(HIPFFT_ALLOC_FAILED),
-                    "HIPFFT_ALLOC_FAILED");
+  CHECK(errorWhat(HIPFFT_SUCCESS) == "HIPFFT_SUCCESS");
+  CHECK(errorWhat(HIPFFT_INVALID_PLAN) == "HIPFFT_INVALID_PLAN");
+  CHECK(errorWhat(HIPFFT_ALLOC_FAILED) == "HIPFFT_ALLOC_FAILED");
 #else
-  CHECK_THROWS_WITH(throw cufft::Error(CUFFT_SUCCESS), "CUFFT_SUCCESS");
-  CHECK_THROWS_WITH(throw cufft::Error(CUFFT_INVALID_PLAN),
-                    "CUFFT_INVALID_PLAN");
-  CHECK_THROWS_WITH(throw cufft::Error(CUFFT_ALLOC_FAILED),
-                    "CUFFT_ALLOC_FAILED");
+  CHECK(errorWhat(CUFFT_SUCCESS) == "CUFFT_SUCCESS");
+  CHECK(errorWhat(CUFFT_INVALID_PLAN) == "CUFFT_INVALID_PLAN");
+  CHECK(errorWhat(CUFFT_ALLOC_FAILED) == "CUFFT_ALLOC_FAILED");
 #endif
 }
