@@ -72,16 +72,14 @@ class Marker {
 
 class ThreadRange {
  public:
-  explicit ThreadRange(const char* message) {
+  explicit ThreadRange(const char* message)
 #if !defined(__HIP__)
-    nvtxEventAttributes_t attrs{};
-    attrs.version = NVTX_VERSION;
-    attrs.size = NVTX_EVENT_ATTRIB_STRUCT_SIZE;
-    attrs.messageType = NVTX_MESSAGE_TYPE_ASCII;
-    attrs.message.ascii = message;
-    _id = nvtxRangeStartEx(&attrs);
-#endif
+      : _id(startRange(message)) {
   }
+#else
+  {
+  }
+#endif
 
   ~ThreadRange() {
 #if !defined(__HIP__)
@@ -94,6 +92,15 @@ class ThreadRange {
 
  private:
 #if !defined(__HIP__)
+  static nvtxRangeId_t startRange(const char* message) {
+    nvtxEventAttributes_t attrs{};
+    attrs.version = NVTX_VERSION;
+    attrs.size = NVTX_EVENT_ATTRIB_STRUCT_SIZE;
+    attrs.messageType = NVTX_MESSAGE_TYPE_ASCII;
+    attrs.message.ascii = message;
+    return nvtxRangeStartEx(&attrs);
+  }
+
   nvtxRangeId_t _id{};
 #endif
 };

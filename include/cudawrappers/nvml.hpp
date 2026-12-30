@@ -36,11 +36,11 @@ class Context {
 
 class Device {
  public:
-  Device(int index) {
+  explicit Device(int index) {
     checkNvmlCall(nvmlDeviceGetHandleByIndex(index, &device_));
   }
 
-  Device(cu::Device& device) {
+  explicit Device(const cu::Device& device) {
     const std::string uuid = device.getUuid();
     checkNvmlCall(nvmlDeviceGetHandleByUUID(uuid.c_str(), &device_));
   }
