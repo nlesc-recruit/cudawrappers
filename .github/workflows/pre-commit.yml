@@ -10,11 +10,12 @@ jobs:
     runs-on: ubuntu-24.04
     env:
         # set tools versions to latest supported by the CI runner,
-        # ubuntu 22.04 at the time of writing
-        # clang defaults to v14.0.0
-        gcc-version: "12"  # = 12.1.0
-        # cuda version to install with separate action
-        cuda-version: "12.6.1"
+        # ubuntu 24.04 at the time of writing
+        # gcc and clang ship from the runner image, clang currently v18
+        gcc-version: "14"
+        # cuda version to install with separate action, kept in sync
+        # with the build workflow matrix
+        cuda-version: "13.0.2"
         # version for cmake-lint and cmake-format
         clang-format-version: "v18.1.4"
         cmake-format-version: "v0.6.13"
@@ -58,7 +59,7 @@ jobs:
         with:
           cuda: ${{ env.cuda-version }}
           method: "network"
-          sub-packages: '["nvcc", "nvml-dev", "nvrtc-dev", "nvtx"]'
+          sub-packages: '["runtime", "nvcc", "nvml-dev", "nvrtc-dev", "nvtx"]'
           non-cuda-sub-packages: '["libcufft-dev"]'
           linux-local-args: '["--toolkit"]'
 
@@ -67,7 +68,7 @@ jobs:
           pip install pre-commit
           pip install clang-format==${{env.clang-format-version}}
           pip install cmake-format==${{env.cmake-format-version}}
-          sudo apt install cppcheck -y
+          sudo apt install cppcheck g++-${{ env.gcc-version }} -y
 
       - name: Show tool versions
         run: |
