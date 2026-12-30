@@ -462,7 +462,6 @@ class Program {
   std::vector<std::string> _includeNames;
 };
 
-
 namespace util {
 
 // Composite compute capability: 100*major + 10*minor (norm-compatible with
