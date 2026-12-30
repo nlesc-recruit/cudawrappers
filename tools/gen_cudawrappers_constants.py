@@ -85,12 +85,12 @@ CARRY_OVER = [
     ("unsigned int", "CU_GRAPH_DEFAULT", "0"),
     ("unsigned int", "CU_GREEN_CTX_DEFAULT_STREAM", "0x01"),
     ("int", "CU_MEM_LOCATION_TYPE_DEVICE", "1"),
-    # CU_DEV_RESOURCE_TYPE_*: cuda.h 13.3 has CU_DEV_RESOURCE_TYPE_INVALID
-    # and SM (= 1), and no COMPUTE/MEMORY/NVLINK/MAX. The old hand mirror used
-    # its own numbering; pinned verbatim here so the generated header
-    # reproduces the previous behavior exactly. A follow-up should decide
-    # whether to align with cuda.h (see #34 carry-over decision).
-    ("int", "CU_DEV_RESOURCE_TYPE_SM", "0"),
+    # CU_DEV_RESOURCE_TYPE_INVALID/SM follow cuda.h (12.9 and 13.3 both spell
+    # INVALID = 0, SM = 1). COMPUTE/MEMORY/NVLINK/MAX are port-local names no
+    # public cuda.h defines; keep their historical numbering, unused by the
+    # wrappers and rejected by the driver if passed as a resource type.
+    ("int", "CU_DEV_RESOURCE_TYPE_INVALID", "0"),
+    ("int", "CU_DEV_RESOURCE_TYPE_SM", "1"),
     ("int", "CU_DEV_RESOURCE_TYPE_COMPUTE", "1"),
     ("int", "CU_DEV_RESOURCE_TYPE_MEMORY", "2"),
     ("int", "CU_DEV_RESOURCE_TYPE_NVLINK", "3"),
@@ -266,7 +266,9 @@ def emit_define_group(defines, missing):
 
 
 def emit_carry_over():
-    lines = ["// --- carry-over: names not in CUDA 13.3 cuda.h ---\n"]
+    lines = [
+        "// --- carry-over: hand-pinned names (see CARRY_OVER in the generator) ---\n"
+    ]
     for ctype, name, val in CARRY_OVER:
         lines.append(f"constexpr {ctype} {name} = {val};\n")
     lines.append("\n")
@@ -341,7 +343,6 @@ def main():
         # Version-tolerant: every constant the checking toolkit generates
         # must be present with the same value. The committed header is
         # generated against the newest toolkit we support (13.3) and may
-        # is generated against the newest toolkit we support (13.3) and may
         # hold additive extras over the oldest (12.9.1, used by CI); that is
         # the superset property of GEN_ENUMS.
 

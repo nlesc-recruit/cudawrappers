@@ -132,7 +132,8 @@ typedef uint32_t cuuint32_t;
 typedef uint64_t cuuint64_t;
 typedef void (*CUstreamCallback)(CUstream, CUresult, void*);
 // CU_DEV_RESOURCE_TYPE_* values are pinned in the generated constants header
-// with their own numbering, so only the opaque type name is needed here.
+// (cuda.h values for INVALID/SM, historical port-local numbering for the
+// rest), so only the opaque type name is needed here.
 typedef int CUdevResourceType;
 #if defined(__HIP__)
 typedef void* CUmemGenericAllocationHandle;
@@ -2245,7 +2246,7 @@ inline void Stream::updateCaptureDependencies(CUgraphNode* dependencies,
 #if defined(__HIP__) || CUDA_VERSION >= 12080
 inline Device Stream::getDevice() const {
   CUdevice device{};
-  checkCudaCall(getBackend(_backendIdx).streamGetDevice(&device, _obj));
+  checkCudaCall(getBackend(_backendIdx).streamGetDevice(_obj, &device));
   return Device(static_cast<unsigned int>(device));
 }
 #endif
@@ -2253,7 +2254,7 @@ inline Device Stream::getDevice() const {
 #if defined(__HIP__) || CUDA_VERSION >= 12000
 inline unsigned long long Stream::getStreamId() const {
   unsigned long long streamId{};
-  checkCudaCall(getBackend(_backendIdx).streamGetId(&streamId, _obj));
+  checkCudaCall(getBackend(_backendIdx).streamGetId(_obj, &streamId));
   return streamId;
 }
 #endif

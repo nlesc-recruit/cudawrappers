@@ -525,11 +525,12 @@ constexpr unsigned int CU_MEMHOSTREGISTER_PORTABLE = 0x01;
 constexpr unsigned int CU_MEMHOSTREGISTER_DEVICEMAP = 0x02;
 constexpr unsigned int CU_MEMHOSTREGISTER_READ_ONLY = 0x08;
 
-// --- carry-over: names not in CUDA 13.3 cuda.h ---
+// --- carry-over: hand-pinned names (see CARRY_OVER in the generator) ---
 constexpr unsigned int CU_GRAPH_DEFAULT = 0;
 constexpr unsigned int CU_GREEN_CTX_DEFAULT_STREAM = 0x01;
 constexpr int CU_MEM_LOCATION_TYPE_DEVICE = 1;
-constexpr int CU_DEV_RESOURCE_TYPE_SM = 0;
+constexpr int CU_DEV_RESOURCE_TYPE_INVALID = 0;
+constexpr int CU_DEV_RESOURCE_TYPE_SM = 1;
 constexpr int CU_DEV_RESOURCE_TYPE_COMPUTE = 1;
 constexpr int CU_DEV_RESOURCE_TYPE_MEMORY = 2;
 constexpr int CU_DEV_RESOURCE_TYPE_NVLINK = 3;

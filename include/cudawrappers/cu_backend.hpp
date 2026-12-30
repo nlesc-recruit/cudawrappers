@@ -289,9 +289,9 @@ struct Backend {
   CUresult_b (*streamWriteValue64)(CUstream_b, CUdeviceptr_b,
                                    unsigned long long, unsigned int);
   CUresult_b (*streamBatchMemOp)(CUstream_b, unsigned int, void*, unsigned int);
-  CUresult_b (*streamGetDevice)(CUdevice_b*, CUstream_b);
-  CUresult_b (*streamGetId)(unsigned long long*, CUstream_b);
-  CUresult_b (*streamGetCtx)(CUcontext_b*, CUstream_b);
+  CUresult_b (*streamGetDevice)(CUstream_b, CUdevice_b*);
+  CUresult_b (*streamGetId)(CUstream_b, unsigned long long*);
+  CUresult_b (*streamGetCtx)(CUstream_b, CUcontext_b*);
   CUresult_b (*streamGetDevResource)(CUstream_b, void*, int);
   CUresult_b (*streamGetGreenCtx)(CUstream_b, void**);
 
